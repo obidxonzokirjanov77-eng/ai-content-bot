@@ -9,7 +9,7 @@ const Body = z.object({
   language: z.enum(["uz", "ru", "en"]).optional(),
 });
 
-export const maxDuration = 120;
+export const maxDuration = 60;
 
 export const POST = route(async (req) => {
   rateLimit(req, "generate", 30, 60 * 1000);

@@ -58,6 +58,24 @@ export async function processDueReminders(userId?: string) {
   return { processed: due.length, sent };
 }
 
+let lastOpportunisticRun = 0;
+
+/**
+ * On serverless hosts there is no background loop, so due reminders are also sent while
+ * handling ordinary traffic (bot updates, Mini App opens), at most once a minute per instance.
+ * Delivery stays exactly-once thanks to the atomic `reminded` flag above.
+ */
+export async function maybeProcessReminders() {
+  if (!process.env.VERCEL && process.env.REMINDER_LOOP !== "off") return; // the 60 s loop covers it
+  if (Date.now() - lastOpportunisticRun < 60_000) return;
+  lastOpportunisticRun = Date.now();
+  try {
+    await processDueReminders();
+  } catch (e) {
+    console.error("[reminders]", e);
+  }
+}
+
 export async function listNotifications(userId: string) {
   const items = await db
     .select()

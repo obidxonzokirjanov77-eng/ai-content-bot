@@ -60,11 +60,11 @@ Server birinchi marta ishga tushganda quyidagilarni o‘zi bajaradi:
 
 Terminalda buyruq yozish shart emas.
 
-Eng kam sozlama: **2 ta kalit**. Qolganlari avtomatik aniqlanadi:
+Eng kam sozlama: **2 ta kalit** va baza. Qolganlari avtomatik aniqlanadi:
 
 | O‘zgaruvchi | Qayerdan olinadi |
 |---|---|
-| `APP_URL` | Railway domeni (`RAILWAY_PUBLIC_DOMAIN`) |
+| `APP_URL` | Vercel domeni (`VERCEL_PROJECT_PRODUCTION_URL`) yoki Railway domeni (`RAILWAY_PUBLIC_DOMAIN`) |
 | `AUTH_SECRET`, webhook secret | bot tokenidan hosil qilinadi |
 | bot username | Telegram `getMe` |
 | AI provayder | qaysi kalit kiritilgan bo‘lsa, o‘sha |
@@ -72,11 +72,20 @@ Eng kam sozlama: **2 ta kalit**. Qolganlari avtomatik aniqlanadi:
 
 1. **Bot yarating:** @BotFather → `/newbot` → tokenni oling.
 2. **AI kaliti oling:** aistudio.google.com → Get API key. Gemini’da bepul tarif bor.
-3. **Railway’da joylang:**
-   - New Project → Deploy from GitHub repo. Railway `Dockerfile` ni o‘zi topadi.
-   - `+ New` → Database → PostgreSQL qo‘shing.
-   - Ilova xizmatida Settings → Networking → Generate Domain bosing.
-   - Variables bo‘limiga faqat shularni kiriting:
+3. **Joylang.** Ikki yo‘l bor.
+
+**A) Bepul: Vercel + Neon**
+- Vercel → Add New → Project → GitHub repozitoriyani tanlang → Deploy.
+- Loyiha ichida Storage → Create Database → Neon (Free) → loyihaga ulang. `DATABASE_URL` o‘zi qo‘shiladi.
+- Settings → Environment Variables bo‘limiga `TELEGRAM_BOT_TOKEN` va `GEMINI_API_KEY` ni kiriting, keyin Deployments → Redeploy.
+- Eslatmalar: Vercel’da doimiy fon jarayoni yo‘q. Shuning uchun muddati kelgan eslatmalar kimdir botga yozganda yoki Mini App’ni ochganda, hamda kuniga bir marta cron orqali yuboriladi (09:00, Toshkent vaqti). Har daqiqada yuborish kerak bo‘lsa, `CRON_SECRET` qo‘shing va cron-job.org kabi bepul xizmatda `/api/cron/reminders` manziliga `Authorization: Bearer <CRON_SECRET>` bilan har 5 daqiqada so‘rov sozlang.
+- Cheklovlar: bitta so‘rov 60 soniyagacha davom etadi va hajmi 4,5 MB bilan cheklangan. Shuning uchun Mini App’da katta audio fayldan subtitr olish ishlamaydi.
+
+**B) Railway (pullik, taxminan $5/oy)**
+- New Project → Deploy from GitHub repo. Railway `Dockerfile` ni o‘zi topadi.
+- `+ New` → Database → PostgreSQL qo‘shing.
+- Ilova xizmatida Settings → Networking → Generate Domain bosing.
+- Variables bo‘limiga faqat shularni kiriting:
 
 ```
 DATABASE_URL=${{Postgres.DATABASE_URL}}
@@ -86,13 +95,11 @@ GEMINI_API_KEY=<AI Studio bergan kalit>
 
 4. **Botni sinang:** loglarda `✓ Telegram bot @... → .../api/telegram/webhook` qatori chiqqach, botga **birinchi bo‘lib o‘zingiz** `/start` yozing. Shunda admin bo‘lasiz. Admin panel Mini App ichida: Profil → Admin panel.
 
-Botni qo‘lda qayta sozlash kerak bo‘lsa: `npm run bot:setup`.
+Bot faqat manzil yoki token o‘zgarganda qayta sozlanadi. Qo‘lda qayta sozlash kerak bo‘lsa: `npm run bot:setup`.
 
 **Lokal ishlab chiqish:** `.env` ga `DEV_AUTH=true` yozib `npm run dev` ni ishga tushiring. Shunda ilovani oddiy brauzerda Telegramsiz ochish mumkin. Haqiqiy Telegram ichida sinash uchun HTTPS tunnel kerak (masalan, cloudflared yoki ngrok).
 
-## Deploy (boshqa variantlar)
-
-**VPS + Docker.**
+## Deploy (VPS + Docker)
 
 ```bash
 cp .env.example .env      # to‘ldiring, POSTGRES_PASSWORD ni ham qo‘shing
@@ -100,10 +107,6 @@ docker compose up -d --build
 ```
 
 Oldiga Caddy yoki Nginx qo‘yib HTTPS’ni yoqing. Server doimiy ishlaydi, shuning uchun eslatmalar har daqiqada yuboriladi.
-
-**Vercel + Neon.**
-- `.env` da `REMINDER_LOOP=off` qiling. Eslatmalar `vercel.json` dagi cron orqali yuboriladi; Hobby tarifida cron kuniga faqat bir marta ishlaydi.
-- Vercel’da so‘rov hajmi 4,5 MB bilan cheklangan, shuning uchun Mini App’da katta audio fayldan subtitr olish ishlamaydi.
 
 ## To‘lovlar (Telegram Stars)
 
@@ -117,7 +120,7 @@ Telegram bot va Mini App’larda raqamli xizmatlar Telegram Stars (XTR) orqali s
 
 ## Test
 
-Avtomatik e2e testlar (102 ta tekshiruv) quyidagilarni qamraydi:
+Avtomatik e2e testlar (102 ta tekshiruv) quyidagilarni qamraydi. Vercel sharoiti alohida `tests/vercel-sim.mjs` bilan tekshiriladi: bo‘sh bazada ikki nusxa bir vaqtda ishga tushishi, qayta ishga tushganda bot qayta sozlanmasligi, eslatmalar va cron.
 - Telegram initData imzosi (soxta, eskirgan yoki o‘zgartirilgan ma’lumot rad etiladi)
 - Bot buyruqlari va tugmalari, AI chat, ovozli xabar
 - Stars invoice, pre-checkout tekshiruvi, to‘lov, obuna yangilanishi va bekor qilish

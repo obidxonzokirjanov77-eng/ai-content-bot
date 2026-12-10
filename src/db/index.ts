@@ -12,7 +12,9 @@ function createPool() {
   if (!url) throw new Error("DATABASE_URL is not set");
   return new Pool({
     connectionString: url,
-    max: Number(process.env.DB_POOL_MAX ?? 10),
+    // Serverless instances (Vercel) each hold their own pool, so keep it small there.
+    max: Number(process.env.DB_POOL_MAX ?? (process.env.VERCEL ? 3 : 10)),
+    idleTimeoutMillis: process.env.VERCEL ? 5_000 : 10_000,
     ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: false } : undefined,
   });
 }

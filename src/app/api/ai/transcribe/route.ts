@@ -3,7 +3,7 @@ import { ApiError, ok, rateLimit, requireFeature, requireUser, route } from "@/l
 import { transcribeToSrt } from "@/lib/ai/run";
 import { assertQuota, getUsageSummary } from "@/lib/usage";
 
-export const maxDuration = 300;
+export const maxDuration = 60;
 const MAX_BYTES = 25 * 1024 * 1024;
 const OK_TYPES = /^(audio|video)\//;
 

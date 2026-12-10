@@ -6,7 +6,7 @@ import { CHAT_SYSTEM, type Lang } from "@/lib/ai/prompts";
 import { resolveProvider, streamAi } from "@/lib/ai/run";
 import { assertQuota } from "@/lib/usage";
 
-export const maxDuration = 120;
+export const maxDuration = 60;
 
 const Body = z.object({ content: z.string().trim().min(1).max(8000) });
 

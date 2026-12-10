@@ -10,6 +10,8 @@ const securityHeaders = [
 const nextConfig = {
   // Docker builds set BUILD_STANDALONE=1 to get a minimal self-contained server bundle.
   output: process.env.BUILD_STANDALONE ? "standalone" : undefined,
+  // SQL migrations are read from disk at startup; make sure every server bundle ships them.
+  outputFileTracingIncludes: { "/**/*": ["./drizzle/**/*"] },
   poweredByHeader: false,
   reactStrictMode: true,
   eslint: { ignoreDuringBuilds: true },

@@ -2,9 +2,10 @@ import { lt } from "drizzle-orm";
 import { after, NextRequest, NextResponse } from "next/server";
 import { db, schema } from "@/db";
 import { config } from "@/lib/config";
+import { maybeProcessReminders } from "@/lib/notify";
 import { handleUpdate, type TgUpdate } from "@/lib/telegram/bot";
 
-export const maxDuration = 300;
+export const maxDuration = 60;
 
 let lastCleanup = 0;
 
@@ -37,6 +38,7 @@ export async function POST(req: NextRequest) {
     } catch (e) {
       console.error("[webhook] update failed", update.update_id, e);
     }
+    await maybeProcessReminders();
     if (Date.now() - lastCleanup > 6 * 3600_000) {
       lastCleanup = Date.now();
       await db.delete(schema.botUpdates).where(lt(schema.botUpdates.createdAt, new Date(Date.now() - 3 * 86400_000))).catch(() => {});

@@ -16,7 +16,9 @@ export async function register() {
     console.error("✗ startup bootstrap failed:", e);
   }
 
-  if (process.env.REMINDER_LOOP === "off") return;
+  // Serverless (Vercel) instances freeze between requests, so reminders go out from
+  // incoming traffic (see maybeProcessReminders) and the daily cron instead.
+  if (process.env.REMINDER_LOOP === "off" || process.env.VERCEL) return;
   const { processDueReminders } = await import("./lib/notify");
   g.__reminderLoop = setInterval(() => {
     processDueReminders().catch((e) => console.error("[reminders]", e));
