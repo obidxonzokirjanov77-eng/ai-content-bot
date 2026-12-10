@@ -1,0 +1,30 @@
+# Self-hosting: docker compose up -d --build
+# Fill .env first (see .env.example). The app migrates the database, creates plans and
+# registers the Telegram bot automatically on start.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: aicontent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_DB: aicontent
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aicontent"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  app:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://aicontent:${POSTGRES_PASSWORD:-change-me}@db:5432/aicontent
+      DATABASE_SSL: "false"
+    ports: ["3000:3000"]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  pgdata:

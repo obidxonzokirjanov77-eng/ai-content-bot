@@ -1,0 +1,35 @@
+/* Checks the two-key setup (bot token + Gemini key only). Run against a server started with just those variables, see README. */
+import { createHmac } from "node:crypto";
+const BASE = "http://127.0.0.1:3100", MOCK = "http://127.0.0.1:4010", TOKEN = "123456:TEST";
+const sign = (user) => {
+  const f = { auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify(user) };
+  const dcs = Object.entries(f).map(([k, v]) => `${k}=${v}`).sort().join("\n");
+  const secret = createHmac("sha256", "WebAppData").update(TOKEN).digest();
+  return new URLSearchParams({ ...f, hash: createHmac("sha256", secret).update(dcs).digest("hex") }).toString();
+};
+const j = async (p, o = {}) => { const r = await fetch(BASE + p, { method: o.body ? "POST" : "GET", headers: { "content-type": "application/json", ...(o.token ? { authorization: `Bearer ${o.token}` } : {}), ...(o.headers ?? {}) }, body: o.body ? JSON.stringify(o.body) : undefined }); return { status: r.status, json: await r.json().catch(() => null) }; };
+const ok = (name, c, d) => console.log(`${c ? "✓" : "✗"} ${name}`, c ? "" : JSON.stringify(d ?? "").slice(0, 300));
+const log = await (await fetch(`${MOCK}/__log`)).json();
+const hook = log.find((x) => x.tg?.method === "setWebhook");
+const derived = createHmac("sha256", TOKEN).update("aic-webhook").digest("hex").slice(0, 48);
+ok("webhook URL from RAILWAY_PUBLIC_DOMAIN", hook?.tg.params.url === "https://myapp.up.railway.app/api/telegram/webhook", hook?.tg.params);
+ok("webhook secret derived from bot token", hook?.tg.params.secret_token === derived);
+const menu = log.find((x) => x.tg?.method === "setChatMenuButton");
+ok("menu button opens the Railway URL", menu?.tg.params.menu_button.web_app.url === "https://myapp.up.railway.app/");
+const cfg = await j("/api/auth/config");
+ok("bot username learned via getMe", cfg.json?.botUsername === "aicontent_test_bot", cfg.json);
+const a = await j("/api/auth/telegram", { body: { initData: sign({ id: 501, first_name: "Owner" }) } });
+const b = await j("/api/auth/telegram", { body: { initData: sign({ id: 502, first_name: "Guest" }) } });
+const meA = await j("/api/me", { token: a.json?.token });
+const meB = await j("/api/me", { token: b.json?.token });
+ok("session works without AUTH_SECRET", meA.status === 200, meA.json);
+ok("first user becomes admin", meA.json?.user?.role === "ADMIN" && meB.json?.user?.role === "USER", [meA.json?.user?.role, meB.json?.user?.role]);
+const g = await j("/api/ai/generate", { token: a.json.token, body: { toolId: "hooks", inputs: { topic: "qahva" } } });
+const after = await (await fetch(`${MOCK}/__log`)).json();
+const gem = after.find((x) => x.path?.startsWith("/gemini/models/"));
+ok("AI provider auto-detected as Gemini with default model", g.status === 200 && gem?.path === "/gemini/models/gemini-3.8-flash:generateContent", { status: g.status, path: gem?.path });
+const bad = await j("/api/telegram/webhook", { body: { update_id: 1 }, headers: { "x-telegram-bot-api-secret-token": "wrong" } });
+const good = await j("/api/telegram/webhook", { body: { update_id: 2 }, headers: { "x-telegram-bot-api-secret-token": derived } });
+ok("webhook accepts only the derived secret", bad.status === 401 && good.status === 200, [bad.status, good.status]);
+const st = await j("/api/admin/status", { token: a.json.token });
+ok("admin status: gemini configured, bot connected", st.json?.ai?.provider === "gemini" && st.json.ai.keySet && st.json.telegram.username === "aicontent_test_bot", st.json);

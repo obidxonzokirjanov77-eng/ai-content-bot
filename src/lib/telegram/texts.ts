@@ -1,0 +1,106 @@
+/** Bot message texts (HTML parse mode). Placeholders: {name}. */
+type L = "uz" | "ru" | "en";
+
+const T = {
+  welcome: {
+    uz: "Salom, {name}! 👋\n\nMen <b>AI CONTENT</b>, kontent bo‘yicha AI yordamchingizman:\n\n• Reels, TikTok va Shorts g‘oyalari\n• Video ssenariy va montaj rejasi\n• Caption, hook va reklama matni\n• Kontent kalendar va eslatmalar\n\nPastdagi tugmalardan birini tanlang yoki savolingizni shunchaki yozing. Ovozli xabar ham yuborishingiz mumkin.",
+    ru: "Привет, {name}! 👋\n\nЯ <b>AI CONTENT</b>, ваш AI-помощник по контенту:\n\n• Идеи для Reels, TikTok и Shorts\n• Сценарии и план монтажа\n• Подписи, хуки и рекламные тексты\n• Контент-календарь и напоминания\n\nВыберите кнопку ниже или просто напишите вопрос. Можно отправить и голосовое сообщение.",
+    en: "Hi, {name}! 👋\n\nI'm <b>AI CONTENT</b>, your AI content assistant:\n\n• Reels, TikTok and Shorts ideas\n• Video scripts and edit plans\n• Captions, hooks and ad copy\n• Content calendar and reminders\n\nPick a button below or just type your question. Voice messages work too.",
+  },
+  menu: { uz: "Nima qilamiz?", ru: "Что делаем?", en: "What shall we do?" },
+  help: {
+    uz: "<b>Buyruqlar</b>\n/menu: asosiy menyu\n/app: ilovani ochish\n/new: yangi AI suhbat\n/calendar: yaqin rejalar\n/plan: tarif va to‘lov\n/lang: til\n\nIstalgan savolni yozing, AI javob beradi. To‘liq imkoniyatlar (kalendar, trendlar, tarix) ilovada.",
+    ru: "<b>Команды</b>\n/menu: главное меню\n/app: открыть приложение\n/new: новый AI-чат\n/calendar: ближайшие планы\n/plan: тариф и оплата\n/lang: язык\n\nНапишите любой вопрос, AI ответит. Все возможности (календарь, тренды, история) в приложении.",
+    en: "<b>Commands</b>\n/menu: main menu\n/app: open the app\n/new: new AI chat\n/calendar: upcoming plans\n/plan: plan and billing\n/lang: language\n\nType any question and the AI will answer. Everything else (calendar, trends, history) is in the app.",
+  },
+  btnOpenApp: { uz: "📱 Ilovani ochish", ru: "📱 Открыть приложение", en: "📱 Open the app" },
+  btnReels: { uz: "💡 Reels g‘oyalari", ru: "💡 Идеи Reels", en: "💡 Reels ideas" },
+  btnTiktok: { uz: "🎵 TikTok g‘oyalari", ru: "🎵 Идеи TikTok", en: "🎵 TikTok ideas" },
+  btnScript: { uz: "🎬 Video ssenariy", ru: "🎬 Сценарий", en: "🎬 Video script" },
+  btnCaption: { uz: "✍️ Caption", ru: "✍️ Подпись", en: "✍️ Caption" },
+  btnHooks: { uz: "🪝 Hooklar", ru: "🪝 Хуки", en: "🪝 Hooks" },
+  btnAd: { uz: "📣 Reklama matni", ru: "📣 Реклама", en: "📣 Ad copy" },
+  btnChat: { uz: "💬 AI chat", ru: "💬 AI-чат", en: "💬 AI chat" },
+  btnCalendar: { uz: "📅 Rejalarim", ru: "📅 Мои планы", en: "📅 My plans" },
+  btnPlan: { uz: "💳 Tarif", ru: "💳 Тариф", en: "💳 Plan" },
+  btnLang: { uz: "🌐 Til", ru: "🌐 Язык", en: "🌐 Language" },
+  btnCancel: { uz: "✖️ Bekor qilish", ru: "✖️ Отмена", en: "✖️ Cancel" },
+  btnAgain: { uz: "🔁 Yana", ru: "🔁 Ещё", en: "🔁 Again" },
+  btnSave: { uz: "⭐ Saqlash", ru: "⭐ Сохранить", en: "⭐ Save" },
+  btnOpenResult: { uz: "📱 Ilovada ochish", ru: "📱 Открыть в приложении", en: "📱 Open in app" },
+  btnMenu: { uz: "☰ Menyu", ru: "☰ Меню", en: "☰ Menu" },
+  btnNewChat: { uz: "🆕 Yangi suhbat", ru: "🆕 Новый чат", en: "🆕 New chat" },
+  btnPay: { uz: "⭐ To‘lash", ru: "⭐ Оплатить", en: "⭐ Pay" },
+  btnAccept: { uz: "✅ Qo‘shilish", ru: "✅ Присоединиться", en: "✅ Join" },
+  btnDecline: { uz: "Kerak emas", ru: "Не нужно", en: "No thanks" },
+  askTopic: {
+    uz: "✍️ <b>{tool}</b>\nMavzuni yozing (yoki ovozli xabar yuboring).\nMasalan: <i>{example}</i>",
+    ru: "✍️ <b>{tool}</b>\nНапишите тему (или отправьте голосовое).\nНапример: <i>{example}</i>",
+    en: "✍️ <b>{tool}</b>\nType the topic (or send a voice message).\nFor example: <i>{example}</i>",
+  },
+  exampleTopic: { uz: "Toshkentdagi qahvaxona uchun kuzgi menyu", ru: "осеннее меню для кофейни в Ташкенте", en: "autumn menu for a coffee shop" },
+  exampleCaption: { uz: "Yangi kuzgi latte, 3 kunlik chegirma", ru: "новый осенний латте, скидка 3 дня", en: "new autumn latte, 3-day discount" },
+  exampleProduct: { uz: "Onlayn ingliz tili kursi, 2 oy", ru: "онлайн-курс английского, 2 месяца", en: "2-month online English course" },
+  chatMode: {
+    uz: "💬 Savolingizni yozing. Kontent, reklama, video yoki biznes bo‘yicha. Yangi suhbat: /new",
+    ru: "💬 Напишите вопрос: о контенте, рекламе, видео или бизнесе. Новый чат: /new",
+    en: "💬 Ask anything about content, ads, video or business. New chat: /new",
+  },
+  newChatDone: { uz: "🆕 Yangi suhbat boshlandi. Savolingizni yozing.", ru: "🆕 Новый чат начат. Пишите вопрос.", en: "🆕 New chat started. Ask away." },
+  cancelled: { uz: "Bekor qilindi.", ru: "Отменено.", en: "Canceled." },
+  saved: { uz: "⭐ G‘oyalarga saqlandi", ru: "⭐ Сохранено в идеи", en: "⭐ Saved to ideas" },
+  needPlan: { uz: "🔒 Bu imkoniyat {plan} tarifida mavjud. /plan", ru: "🔒 Доступно на тарифе {plan}. /plan", en: "🔒 Available on the {plan} plan. /plan" },
+  quota: {
+    uz: "Bu oy uchun AI so‘rovlar limiti tugadi ({used}/{limit}). Tarifni oshirish: /plan",
+    ru: "Лимит AI-запросов на этот месяц исчерпан ({used}/{limit}). Повысить тариф: /plan",
+    en: "You've used this month's AI requests ({used}/{limit}). Upgrade: /plan",
+  },
+  aiNotConfigured: { uz: "AI hali ulanmagan. Administrator bilan bog‘laning.", ru: "AI ещё не подключён. Свяжитесь с администратором.", en: "AI isn't connected yet. Please contact the administrator." },
+  aiError: { uz: "AI hozir javob bermadi. Birozdan so‘ng qayta urinib ko‘ring.", ru: "AI сейчас не ответил. Попробуйте чуть позже.", en: "The AI didn't respond. Please try again shortly." },
+  slowDown: { uz: "Juda tez! Bir daqiqadan so‘ng davom eting.", ru: "Слишком быстро! Продолжите через минуту.", en: "Too fast! Try again in a minute." },
+  maintenance: { uz: "Platformada texnik ishlar olib borilmoqda. Birozdan so‘ng qayta urinib ko‘ring.", ru: "Идут технические работы. Попробуйте позже.", en: "Under maintenance. Please try again later." },
+  blocked: { uz: "Hisobingiz bloklangan.", ru: "Ваш аккаунт заблокирован.", en: "Your account is blocked." },
+  planInfo: {
+    uz: "💳 Tarifingiz: <b>{plan}</b>\nAI so‘rovlar: {used} / {limit} (har oyning 1-sanasida yangilanadi){expires}",
+    ru: "💳 Ваш тариф: <b>{plan}</b>\nAI-запросы: {used} / {limit} (обновляются 1-го числа){expires}",
+    en: "💳 Your plan: <b>{plan}</b>\nAI requests: {used} / {limit} (resets on the 1st){expires}",
+  },
+  planExpires: { uz: "\nAmal qiladi: {date}", ru: "\nДействует до: {date}", en: "\nValid until: {date}" },
+  buyChoose: { uz: "\n\nTarifni oshirish (Telegram Stars ⭐ orqali):", ru: "\n\nПовысить тариф (через Telegram Stars ⭐):", en: "\n\nUpgrade (paid with Telegram Stars ⭐):" },
+  buyManual: { uz: "\n\nTarifni oshirish:", ru: "\n\nПовысить тариф:", en: "\n\nUpgrade:" },
+  perMonth: { uz: "oy", ru: "мес", en: "mo" },
+  perYear: { uz: "yil", ru: "год", en: "yr" },
+  invoiceReady: { uz: "<b>{plan}</b>: {stars} ⭐. To‘lash uchun tugmani bosing 👇", ru: "<b>{plan}</b>: {stars} ⭐. Нажмите кнопку для оплаты 👇", en: "<b>{plan}</b>: {stars} ⭐. Tap to pay 👇" },
+  manualPending: {
+    uz: "So‘rovingiz administratorga yuborildi. To‘lov tasdiqlangach tarif avtomatik yoqiladi va sizga xabar keladi.",
+    ru: "Заявка отправлена администратору. После подтверждения оплаты тариф включится автоматически.",
+    en: "Your request went to the administrator. Once payment is confirmed, the plan activates automatically.",
+  },
+  paymentProblem: { uz: "To‘lovni tekshirib bo‘lmadi. Qayta urinib ko‘ring.", ru: "Не удалось проверить оплату. Попробуйте снова.", en: "Couldn't verify the payment. Please try again." },
+  langChoose: { uz: "Tilni tanlang:", ru: "Выберите язык:", en: "Choose a language:" },
+  langSet: { uz: "✅ Til o‘zgartirildi.", ru: "✅ Язык изменён.", en: "✅ Language updated." },
+  upcomingTitle: { uz: "📅 <b>Yaqin 7 kun</b>", ru: "📅 <b>Ближайшие 7 дней</b>", en: "📅 <b>Next 7 days</b>" },
+  upcomingEmpty: { uz: "Yaqin kunlarga reja yo‘q. Ilovada AI bilan kontent reja tuzing.", ru: "На ближайшие дни планов нет. Составьте контент-план в приложении.", en: "Nothing planned yet. Build a content plan with AI in the app." },
+  teamInvite: { uz: "👥 Sizni <b>{team}</b> jamoasiga taklif qilishdi. Rol: {role}.", ru: "👥 Вас пригласили в команду <b>{team}</b>. Роль: {role}.", en: "👥 You're invited to <b>{team}</b> as {role}." },
+  teamJoined: { uz: "✅ Siz <b>{team}</b> jamoasiga qo‘shildingiz. Umumiy kalendar va g‘oyalar ilovada.", ru: "✅ Вы в команде <b>{team}</b>. Общий календарь и идеи в приложении.", en: "✅ You joined <b>{team}</b>. The shared calendar and ideas are in the app." },
+  teamInvalid: { uz: "Taklif havolasi noto‘g‘ri yoki bekor qilingan.", ru: "Ссылка-приглашение недействительна.", en: "This invite link is invalid or revoked." },
+  teamAlready: { uz: "Siz allaqachon jamoadasiz. Yangisiga qo‘shilish uchun avval undan chiqing.", ru: "Вы уже в команде. Сначала выйдите из неё.", en: "You're already in a team. Leave it first." },
+  teamFull: { uz: "Jamoada bo‘sh joy qolmagan.", ru: "В команде нет свободных мест.", en: "The team is full." },
+  unsupported: { uz: "Matn yoki ovozli xabar yuboring.", ru: "Отправьте текст или голосовое сообщение.", en: "Send text or a voice message." },
+  voiceNeedsPlan: { uz: "🔒 Ovozli xabarlar Pro tarifida ishlaydi. Hozircha matn yozing. /plan", ru: "🔒 Голосовые сообщения доступны на тарифе Pro. Пока напишите текстом. /plan", en: "🔒 Voice messages are part of Pro. Please type for now. /plan" },
+  voiceUnavailable: { uz: "Ovozni matnga aylantirish hozir ulanmagan. Matn yozing.", ru: "Распознавание голоса сейчас не подключено. Напишите текстом.", en: "Voice transcription isn't connected. Please type instead." },
+  voiceHeard: { uz: "🎙 <i>{text}</i>", ru: "🎙 <i>{text}</i>", en: "🎙 <i>{text}</i>" },
+  tooLong: { uz: "Xabar juda uzun (8000 belgidan ko‘p).", ru: "Сообщение слишком длинное (более 8000 символов).", en: "Message is too long (over 8000 characters)." },
+  adminStats: {
+    uz: "📊 <b>Statistika</b>\nFoydalanuvchilar: {users}\nBugun yangi: {today}\nFaol obunalar: {subs}\nBugungi AI so‘rovlar: {ai}\nTasdiq kutayotgan to‘lovlar: {pending}",
+    ru: "📊 <b>Статистика</b>\nПользователи: {users}\nНовые сегодня: {today}\nАктивные подписки: {subs}\nAI-запросы сегодня: {ai}\nПлатежи на подтверждении: {pending}",
+    en: "📊 <b>Stats</b>\nUsers: {users}\nNew today: {today}\nActive subscriptions: {subs}\nAI requests today: {ai}\nPending payments: {pending}",
+  },
+} as const;
+
+export type BotTextKey = keyof typeof T;
+
+export function bt(locale: string | null | undefined, key: BotTextKey, vars: Record<string, string | number> = {}) {
+  const l = (["uz", "ru", "en"].includes(locale ?? "") ? locale : "uz") as L;
+  return T[key][l].replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ""));
+}
