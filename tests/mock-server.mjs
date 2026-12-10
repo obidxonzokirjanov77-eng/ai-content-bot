@@ -188,6 +188,12 @@ http
       if (gm[1].includes("busy")) {
         return json(res, 503, { error: { code: 503, message: "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", status: "UNAVAILABLE" } });
       }
+      // A model that spends its whole budget thinking and writes no answer text.
+      if (gm[1].includes("empty")) {
+        const frame = { candidates: [{ content: { parts: [{ text: "planning…", thought: true }] }, finishReason: "MAX_TOKENS" }] };
+        if (gm[2] === "generateContent") return json(res, 200, frame);
+        return sse(res, [`data: ${JSON.stringify(frame)}\r\n\r\n`]);
+      }
       // A model that doesn't accept the thinking setting (the app must retry without it).
       if (gm[1].includes("nothink") && parsed.generationConfig?.thinkingConfig) {
         return json(res, 400, { error: { code: 400, message: "Thinking level is not supported for this model.", status: "INVALID_ARGUMENT" } });

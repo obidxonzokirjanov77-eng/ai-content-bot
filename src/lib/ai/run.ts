@@ -87,8 +87,8 @@ export async function runAiLive(
 ): Promise<AiResult> {
   const provider = await resolveProvider();
   const t0 = Date.now();
+  let text = "";
   try {
-    let text = "";
     let usage = { inputTokens: 0, outputTokens: 0 };
     const gen = provider.stream(params);
     while (true) {
@@ -109,6 +109,10 @@ export async function runAiLive(
     return { text, ...usage };
   } catch (e) {
     await log(ctx, provider, { latencyMs: Date.now() - t0, error: (e as Error).message });
+    // A long answer cut by the time limit: the user keeps what was written instead of an error.
+    if (!validate && e instanceof AiProviderError && e.kind === "timeout" && text.trim().length > 300) {
+      return { text: `${text.trimEnd()}\n\n…`, inputTokens: 0, outputTokens: 0 };
+    }
     throw toApiError(e);
   }
 }

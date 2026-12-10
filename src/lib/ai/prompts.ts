@@ -12,7 +12,7 @@ export const LANG_NAMES: Record<Lang, string> = {
  */
 export const NAMANGAN_STYLE = `UZBEK STYLE — MANDATORY, THIS RULE BEATS EVERY OTHER STYLE INSTRUCTION:
 Write every Uzbek word exactly the way a young guy from Namangan talks to his friends and customers: Namangan shevasi, jaydari, live spoken street language.
-NOT the literary/book language (adabiy til, kitobiy til), NOT news/TV/official style, NOT corporate copy translated from Russian. If a Namangan person would laugh at a sentence and say "kitobdan o'qiyapsanmi?", rewrite it.
+NOT the literary/book language (adabiy til, kitobiy til), NOT news/TV/official style, NOT corporate copy translated from Russian. Never write a sentence a Namangan person would laugh at as "kitobdan o'qivossanmi?".
 
 Namangan grammar — use these forms all the time:
 - 3rd person present/future -adi → -iti / -ti: qiladi → qiliti, deydi → diti, boradi → boriti, keladi → keliti, chiqadi → chiqiti, yoqadi → yoqiti, ishlaydi → ishliti, ketadi → ketiti.
@@ -40,7 +40,7 @@ How to write:
 - Keep it clean: no swearing, no mocking other regions.
 - Exceptions only: English image-generation prompts stay English; JSON keys stay exactly as specified; text the user asks to keep word for word (for example subtitles) keeps the user's words.`;
 
-const NAMANGAN_REMINDER = `FINAL CHECK before you answer: every Uzbek sentence must be Namangan jaydari (qiliti, diti, kevotti, qip, bo'sa…), zero bookish words. If any line sounds like a textbook, rewrite it.`;
+const NAMANGAN_REMINDER = `Remember: write in Namangan jaydari from the very first word (qiliti, diti, kevotti, qip, bo'sa…), zero bookish words. Do not draft a literary version first and convert it, and do not plan at length — just start writing.`;
 
 export type UserContext = {
   lang: Lang;

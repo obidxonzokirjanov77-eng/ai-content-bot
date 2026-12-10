@@ -29,7 +29,7 @@ async function main() {
   const gc = call?.body?.generationConfig ?? {};
   ok("3.8 Flash: thinking set to low (its default is medium)", gc.thinkingConfig?.thinkingLevel === "low", gc);
   ok("3.x: temperature left at the model default", !("temperature" in gc), gc);
-  ok("thinking headroom added to the output limit", gc.maxOutputTokens === 1000 + 1536, gc);
+  ok("thinking headroom added to the output limit", gc.maxOutputTokens === 1000 + 4096, gc);
   ok("answer text returned", r.text.includes("Mock javob"), r.text);
 
   await fetch(`${MOCK}/__reset`);
@@ -69,6 +69,15 @@ async function main() {
   let bs = "";
   for await (const c of busyS.stream(params)) bs += c;
   ok("…streaming too, and the log names the model that answered", bs.includes("Mock javob") && busyS.model === "gemini-3.6-flash", busyS.model);
+  await fetch(`${MOCK}/__reset`);
+  const emptyMain = getProvider("gemini-empty-main");
+  const er = await emptyMain.complete(params);
+  ok("empty answer (all thinking, no text) → answered by the backup model", er.text.length > 0 && emptyMain.model !== "gemini-empty-main", { model: emptyMain.model });
+  const emptyStream = getProvider("gemini-empty-main");
+  let es = "";
+  for await (const t of emptyStream.stream(params)) es += t;
+  ok("…streaming too", es.length > 0 && emptyStream.model !== "gemini-empty-main", { model: emptyStream.model });
+
   process.env.AI_FALLBACK_MODELS = "gemini-busy-2,gemini-3.5-flash-lite";
   await fetch(`${MOCK}/__reset`);
   const chain = getProvider("gemini-busy-main");

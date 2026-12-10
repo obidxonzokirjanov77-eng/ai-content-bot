@@ -223,13 +223,20 @@ function geminiThinking(model: string): Record<string, unknown> | null {
 /** Gemini 3+ is tuned for the default temperature (1.0); lower values can make it loop. */
 const geminiKeepsDefaultTemperature = (model: string) => /gemini-([3-9]|\d{2})/i.test(model);
 
+/** Gemini sometimes ends without a single word (thinking used the whole budget, or a safety stop). */
+const emptyAnswer = (model: string, finish?: string, block?: string) =>
+  new AiProviderError(
+    "provider",
+    `Empty response from AI provider (${model}: finishReason=${finish ?? "?"}${block ? `, blockReason=${block}` : ""})`,
+  );
+
 function gemini(model: string): AiProvider {
   const headers = { "content-type": "application/json", "x-goog-api-key": config.ai.geminiKey };
   const body = (p: AiParams) => {
     const thinking = geminiThinking(model);
     const generationConfig: Record<string, unknown> = {
       // Thinking tokens count against the output limit, so leave headroom for them.
-      maxOutputTokens: (p.maxTokens ?? 2048) + (thinking ? 1536 : 0),
+      maxOutputTokens: (p.maxTokens ?? 2048) + (thinking ? 4096 : 0),
     };
     if (!geminiKeepsDefaultTemperature(model)) generationConfig.temperature = p.temperature ?? 0.8;
     if (thinking) generationConfig.thinkingConfig = thinking;
@@ -263,8 +270,10 @@ function gemini(model: string): AiProvider {
     async complete(p) {
       const res = await call(`${config.ai.geminiBaseUrl}/models/${model}:generateContent`, p);
       const j = await res.json();
+      const text = textOf(j);
+      if (!text.trim()) throw emptyAnswer(model, j.candidates?.[0]?.finishReason, j.promptFeedback?.blockReason);
       return {
-        text: textOf(j),
+        text,
         inputTokens: j.usageMetadata?.promptTokenCount ?? 0,
         outputTokens: j.usageMetadata?.candidatesTokenCount ?? 0,
       };
@@ -272,6 +281,9 @@ function gemini(model: string): AiProvider {
     async *stream(p) {
       const res = await call(`${config.ai.geminiBaseUrl}/models/${model}:streamGenerateContent?alt=sse`, p);
       const usage: AiUsage = { inputTokens: 0, outputTokens: 0 };
+      let wrote = false;
+      let finish: string | undefined;
+      let block: string | undefined;
       for await (const { data } of readSSE(res)) {
         if (!data) continue;
         let j: any;
@@ -280,13 +292,19 @@ function gemini(model: string): AiProvider {
         } catch {
           continue;
         }
+        finish = j.candidates?.[0]?.finishReason ?? finish;
+        block = j.promptFeedback?.blockReason ?? block;
         const t = textOf(j);
-        if (t) yield t;
+        if (t) {
+          wrote = true;
+          yield t;
+        }
         if (j.usageMetadata) {
           usage.inputTokens = j.usageMetadata.promptTokenCount ?? usage.inputTokens;
           usage.outputTokens = j.usageMetadata.candidatesTokenCount ?? usage.outputTokens;
         }
       }
+      if (!wrote) throw emptyAnswer(model, finish, block);
       return usage;
     },
   };
@@ -300,7 +318,7 @@ function gemini(model: string): AiProvider {
  * AI_FALLBACK_MODELS="model-a,model-b" overrides the list; "none" turns it off.
  */
 const DEFAULT_FALLBACKS: Record<string, string[]> = {
-  gemini: ["gemini-3.6-flash", "gemini-3.5-flash-lite"],
+  gemini: ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"],
 };
 
 export function fallbackModels(provider: string, primary: string): string[] {
@@ -313,6 +331,7 @@ export function fallbackModels(provider: string, primary: string): string[] {
 function worthAnotherModel(e: unknown) {
   if (!(e instanceof AiProviderError)) return false;
   if (e.kind === "rate_limit") return true;
+  if (e.kind === "provider" && e.message.startsWith("Empty response")) return true;
   return e.kind === "provider" && !!e.status && [404, 500, 502, 503, 504].includes(e.status);
 }
 
