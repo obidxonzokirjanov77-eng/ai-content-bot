@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
-import { db, schema } from "@/db";
+import { db, normalizePgUrl, schema } from "@/db";
 import { config } from "./config";
 import { DEFAULT_PLANS } from "./plans";
 import { rememberBotUsername } from "./telegram/api";
@@ -23,50 +23,70 @@ const MIGRATION_LOCK = 72_727_001;
  * Each step can be disabled: AUTO_MIGRATE=false, AUTO_BOT_SETUP=false.
  */
 export async function bootstrap() {
-  if (process.env.AUTO_MIGRATE !== "false") await runMigrations();
+  const lock = await openLockClient();
+  try {
+    // One instance at a time: several cold starts at once must not apply the same migration
+    // twice or register the bot in parallel (Telegram answers that with 429).
+    await lock?.query("select pg_advisory_lock($1)", [MIGRATION_LOCK]);
+    if (process.env.AUTO_MIGRATE !== "false" && lock) await runMigrations(lock);
 
-  const inserted = await db
-    .insert(schema.plans)
-    .values(DEFAULT_PLANS.map((p) => ({ ...p, features: [...p.features] })))
-    .onConflictDoNothing({ target: schema.plans.code })
-    .returning({ code: schema.plans.code });
-  if (inserted.length) console.log(`✓ plans created: ${inserted.map((p) => p.code).join(", ")}`);
+    const inserted = await db
+      .insert(schema.plans)
+      .values(DEFAULT_PLANS.map((p) => ({ ...p, features: [...p.features] })))
+      .onConflictDoNothing({ target: schema.plans.code })
+      .returning({ code: schema.plans.code });
+    if (inserted.length) console.log(`✓ plans created: ${inserted.map((p) => p.code).join(", ")}`);
 
-  const t = config.telegram;
-  if (process.env.AUTO_BOT_SETUP !== "false" && t.botToken && config.appUrl.startsWith("https://")) {
-    await setupBotOnce();
-  } else if (!t.botToken) {
-    console.warn("! TELEGRAM_BOT_TOKEN is not set — the bot is not connected");
-  } else if (!config.appUrl.startsWith("https://")) {
-    console.warn("! APP_URL must be an https:// address for Telegram — bot setup skipped");
+    const t = config.telegram;
+    if (process.env.AUTO_BOT_SETUP !== "false" && t.botToken && config.appUrl.startsWith("https://")) {
+      await setupBotOnce();
+    } else if (!t.botToken) {
+      console.warn("! TELEGRAM_BOT_TOKEN is not set — the bot is not connected");
+    } else if (!config.appUrl.startsWith("https://")) {
+      console.warn("! APP_URL must be an https:// address for Telegram — bot setup skipped");
+    }
+  } finally {
+    if (lock) {
+      await lock.query("select pg_advisory_unlock($1)", [MIGRATION_LOCK]).catch(() => {});
+      await lock.end().catch(() => {});
+    }
   }
 }
 
 /**
- * Migrations run on a direct (non-pooled) connection under an advisory lock, so several
- * instances starting at once (serverless cold starts) can't apply the same migration twice.
+ * A direct (non-pooled) connection: session advisory locks don't survive PgBouncer's
+ * transaction pooling. Retries cover serverless Postgres waking up from idle (Neon free tier).
  */
-async function runMigrations() {
+async function openLockClient(): Promise<Client | null> {
+  const url = process.env.DATABASE_URL_UNPOOLED || process.env.POSTGRES_URL_NON_POOLING || process.env.DATABASE_URL;
+  if (!url) throw new Error("DATABASE_URL is not set");
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    const client = new Client({
+      connectionString: normalizePgUrl(url),
+      ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: false } : undefined,
+      connectionTimeoutMillis: 10_000,
+    });
+    try {
+      await client.connect();
+      return client;
+    } catch (e) {
+      lastError = e;
+      await client.end().catch(() => {});
+      if (attempt < 4) await new Promise((r) => setTimeout(r, attempt * 750));
+    }
+  }
+  throw lastError;
+}
+
+async function runMigrations(client: Client) {
   const folder = path.join(process.cwd(), "drizzle");
   if (!existsSync(folder)) {
     console.warn("! drizzle/ folder not found — skipping migrations");
     return;
   }
-  const url = process.env.DATABASE_URL_UNPOOLED || process.env.POSTGRES_URL_NON_POOLING || process.env.DATABASE_URL;
-  if (!url) throw new Error("DATABASE_URL is not set");
-  const client = new Client({
-    connectionString: url,
-    ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: false } : undefined,
-  });
-  await client.connect();
-  try {
-    await client.query("select pg_advisory_lock($1)", [MIGRATION_LOCK]);
-    await migrate(drizzle(client), { migrationsFolder: folder });
-    console.log("✓ database migrations applied");
-  } finally {
-    await client.query("select pg_advisory_unlock($1)", [MIGRATION_LOCK]).catch(() => {});
-    await client.end().catch(() => {});
-  }
+  await migrate(drizzle(client), { migrationsFolder: folder });
+  console.log("✓ database migrations applied");
 }
 
 /** Registers the bot only when the address, token or setup version changed since the last run. */

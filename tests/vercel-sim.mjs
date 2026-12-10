@@ -28,7 +28,7 @@ const derived = createHmac("sha256", TOKEN).update("aic-webhook").digest("hex").
 if (phase === "first") {
   const log = await tgLog();
   const hooks = log.filter((x) => x.tg.method === "setWebhook");
-  ok("webhook points at the Vercel production domain", hooks.length >= 1 && hooks.every((h) => h.tg.params.url === "https://ai-content-bot.vercel.app/api/telegram/webhook"), hooks.map((h) => h.tg.params.url));
+  ok("webhook registered once, at the Vercel production domain", hooks.length === 1 && hooks.every((h) => h.tg.params.url === "https://ai-content-bot.vercel.app/api/telegram/webhook"), hooks.map((h) => h.tg.params.url));
   const c = new pg.Client({ connectionString: DB });
   await c.connect();
   const mig = await c.query("select count(*)::int n from drizzle.__drizzle_migrations");
