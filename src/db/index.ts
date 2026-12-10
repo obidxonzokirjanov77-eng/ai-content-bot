@@ -1,4 +1,4 @@
-import { drizzle } from "drizzle-orm/node-postgres";
+import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "./schema";
 
@@ -19,9 +19,25 @@ function createPool() {
   });
 }
 
-// Reuse the pool across hot reloads in development.
-const pool = globalThis.__pgPool ?? createPool();
-if (process.env.NODE_ENV !== "production") globalThis.__pgPool = pool;
+type Db = NodePgDatabase<typeof schema>;
+let instance: Db | undefined;
 
-export const db = drizzle(pool, { schema });
+/** Created on first use, so `next build` (which imports routes) works without DATABASE_URL. */
+function getDb(): Db {
+  if (!instance) {
+    const pool = globalThis.__pgPool ?? createPool();
+    // Reuse the pool across hot reloads in development.
+    if (process.env.NODE_ENV !== "production") globalThis.__pgPool = pool;
+    instance = drizzle(pool, { schema });
+  }
+  return instance;
+}
+
+export const db: Db = new Proxy({} as Db, {
+  get(_target, prop) {
+    const real = getDb();
+    const value = Reflect.get(real, prop, real);
+    return typeof value === "function" ? value.bind(real) : value;
+  },
+});
 export { schema };
