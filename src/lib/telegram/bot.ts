@@ -1,9 +1,10 @@
 import "server-only";
-import { and, asc, count, desc, eq, gte, lt } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { ApiError } from "../api";
 import { CHAT_SYSTEM, type Lang } from "../ai/prompts";
-import { runAi, transcribeToSrt, transcriptionAvailable } from "../ai/run";
+import { providerStatus } from "../ai/providers";
+import { runAiLive, transcribeToSrt, transcriptionAvailable } from "../ai/run";
 import { getUserByTelegramId, hasFeature, type CurrentUser } from "../auth";
 import { activatePlan, getPaymentProvider, starsPrice, type Period } from "../billing";
 import { config } from "../config";
@@ -16,7 +17,8 @@ import { assertQuota, getUsageSummary } from "../usage";
 import { safeSend, tg, TelegramError, webAppUrl } from "./api";
 import { escapeHtml, mdToTelegramHtml, splitMessage } from "./format";
 import { bt, type BotTextKey } from "./texts";
-import { upsertTelegramUser } from "./users";
+import { withLiveReply } from "./live";
+import { refreshTelegramProfile, upsertTelegramUser } from "./users";
 
 type U = CurrentUser & {};
 type Kb = { inline_keyboard: Record<string, unknown>[][] };
@@ -112,12 +114,24 @@ async function setState(userId: string, state: U["botState"]) {
   await db.update(schema.users).set({ botState: state }).where(eq(schema.users.id, userId));
 }
 
+/** Buttons under every "limit reached / needs a plan" message: the moment a user is most ready to buy. */
+function upgradeKb(locale: string): Kb {
+  return {
+    inline_keyboard: [
+      [{ text: bt(locale, "btnUpgrade"), callback_data: "plan" }],
+      [{ text: bt(locale, "btnOpenApp"), web_app: { url: webAppUrl("/billing") } }],
+    ],
+  };
+}
+
 /** Maps app errors to a chat message. Returns true if handled. */
 async function reportError(chatId: number, user: U, e: unknown) {
   if (e instanceof ApiError) {
     const ex = e.extra ?? {};
-    if (e.code === "QUOTA_EXCEEDED") return void (await send(chatId, bt(user.locale, "quota", { used: String(ex.used), limit: String(ex.limit) })));
-    if (e.code === "FEATURE_LOCKED") return void (await send(chatId, bt(user.locale, "needPlan", { plan: String(ex.requiredPlan ?? "Pro") })));
+    if (e.code === "QUOTA_EXCEEDED")
+      return void (await send(chatId, bt(user.locale, "quota", { used: String(ex.used), limit: String(ex.limit) }), { reply_markup: upgradeKb(user.locale) }));
+    if (e.code === "FEATURE_LOCKED")
+      return void (await send(chatId, bt(user.locale, "needPlan", { plan: String(ex.requiredPlan ?? "Pro") }), { reply_markup: upgradeKb(user.locale) }));
     if (e.code === "AI_NOT_CONFIGURED") return void (await send(chatId, bt(user.locale, "aiNotConfigured")));
     if (e.code === "AI_ERROR" || e.code === "AI_RATE_LIMIT") return void (await send(chatId, bt(user.locale, "aiError")));
   }
@@ -131,7 +145,7 @@ async function runTool(chatId: number, user: U, toolId: string, text: string) {
   const def = BOT_TOOLS[toolId];
   const tool = TOOL_MAP[toolId];
   if (!def || !tool) return;
-  const gen = await withTyping(chatId, () => generateWithTool(user, toolId, { [def.field]: text }, L(user)));
+  const gen = await withLiveReply(chatId, (onText) => generateWithTool(user, toolId, { [def.field]: text }, L(user), onText));
   const header = `<b>${escapeHtml(tool.name[L(user)])}</b>: ${escapeHtml(gen.title)}\n\n`;
   await sendLong(chatId, header + mdToTelegramHtml(gen.output), {
     inline_keyboard: [
@@ -145,27 +159,28 @@ async function runTool(chatId: number, user: U, toolId: string, text: string) {
 }
 
 async function chatReply(chatId: number, user: U, content: string) {
-  await assertQuota(user);
-  let convId = user.botConversationId;
-  if (convId) {
-    const exists = await db.query.conversations.findFirst({ where: eq(schema.conversations.id, convId), columns: { id: true } });
-    if (!exists) convId = null;
-  }
-  if (!convId) {
-    const [c] = await db.insert(schema.conversations).values({ userId: user.id, title: "Telegram" }).returning({ id: schema.conversations.id });
-    convId = c.id;
-    await db.update(schema.users).set({ botConversationId: convId }).where(eq(schema.users.id, user.id));
-  }
-  const history = (
-    await db
-      .select({ role: schema.messages.role, content: schema.messages.content })
-      .from(schema.messages)
-      .where(eq(schema.messages.conversationId, convId))
-      .orderBy(desc(schema.messages.createdAt))
-      .limit(16)
-  ).reverse();
-  const r = await withTyping(chatId, () =>
-    runAi(
+  // Quota, conversation and history are independent lookups: run them together.
+  const savedConvId = user.botConversationId;
+  const [, convExists, recent] = await Promise.all([
+    assertQuota(user),
+    savedConvId
+      ? db.query.conversations.findFirst({ where: eq(schema.conversations.id, savedConvId), columns: { id: true } }).then(Boolean)
+      : Promise.resolve(false),
+    savedConvId
+      ? db
+          .select({ role: schema.messages.role, content: schema.messages.content })
+          .from(schema.messages)
+          .where(eq(schema.messages.conversationId, savedConvId))
+          .orderBy(desc(schema.messages.createdAt))
+          .limit(16)
+      : Promise.resolve([]),
+  ]);
+  const history = convExists ? recent.reverse() : [];
+  // A new conversation row is created while the AI is writing, not after.
+  const convReady = convExists && savedConvId ? Promise.resolve(savedConvId) : newBotConversation(user);
+  convReady.catch(() => {});
+  const r = await withLiveReply(chatId, (onText) =>
+    runAiLive(
       { userId: user.id, kind: "chat" },
       {
         system:
@@ -175,14 +190,28 @@ async function chatReply(chatId: number, user: U, content: string) {
         maxTokens: 1800,
         temperature: 0.7,
       },
+      onText,
     ),
   );
-  await db.insert(schema.messages).values([
-    { conversationId: convId, role: "user", content },
-    { conversationId: convId, role: "assistant", content: r.text },
-  ]);
-  await db.update(schema.conversations).set({ updatedAt: new Date() }).where(eq(schema.conversations.id, convId));
-  await sendLong(chatId, mdToTelegramHtml(r.text));
+  let touch: Promise<unknown> = Promise.resolve();
+  try {
+    const convId = await convReady;
+    const now = Date.now();
+    await db.insert(schema.messages).values([
+      { conversationId: convId, role: "user", content, createdAt: new Date(now) },
+      { conversationId: convId, role: "assistant", content: r.text, createdAt: new Date(now + 1) },
+    ]);
+    touch = db.update(schema.conversations).set({ updatedAt: new Date() }).where(eq(schema.conversations.id, convId)).catch(() => {});
+  } catch (e) {
+    console.error("[bot] failed to save chat history", e);
+  }
+  await Promise.all([sendLong(chatId, mdToTelegramHtml(r.text)), touch]);
+}
+
+async function newBotConversation(user: U) {
+  const [c] = await db.insert(schema.conversations).values({ userId: user.id, title: "Telegram" }).returning({ id: schema.conversations.id });
+  await db.update(schema.users).set({ botConversationId: c.id }).where(eq(schema.users.id, user.id));
+  return c.id;
 }
 
 async function showPlan(chatId: number, user: U) {
@@ -260,14 +289,20 @@ async function showUpcoming(chatId: number, user: U) {
 async function adminStats(chatId: number, user: U) {
   const today = new Date();
   today.setUTCHours(0, 0, 0, 0);
-  const [[users], [fresh], [subs], [ai], [pending]] = await Promise.all([
+  const [[users], [fresh], [subs], [aiToday], [pending]] = await Promise.all([
     db.select({ n: count() }).from(schema.users),
     db.select({ n: count() }).from(schema.users).where(gte(schema.users.createdAt, today)),
     db.select({ n: count() }).from(schema.subscriptions).where(eq(schema.subscriptions.status, "ACTIVE")),
     db.select({ n: count() }).from(schema.aiRequests).where(gte(schema.aiRequests.createdAt, today)),
     db.select({ n: count() }).from(schema.payments).where(eq(schema.payments.status, "PENDING")),
   ]);
-  await send(chatId, bt(user.locale, "adminStats", { users: users.n, today: fresh.n, subs: subs.n, ai: ai.n, pending: pending.n }), {
+  // Speed check for the owner: database round trip, server region and the AI model in use.
+  const t0 = Date.now();
+  await db.execute(sql`select 1`);
+  const dbMs = Date.now() - t0;
+  const ai = providerStatus();
+  const speed = `\n\n⚡ DB: ${dbMs} ms · ${process.env.VERCEL_REGION ?? "server"} · AI: ${escapeHtml(ai.model || ai.provider)}`;
+  await send(chatId, bt(user.locale, "adminStats", { users: users.n, today: fresh.n, subs: subs.n, ai: aiToday.n, pending: pending.n }) + speed, {
     reply_markup: { inline_keyboard: [[{ text: "Admin", web_app: { url: webAppUrl("/admin") } }]] },
   });
 }
@@ -327,9 +362,14 @@ export type TgUpdate = {
   my_chat_member?: { chat: { id: number; type: string }; from: { id: number }; new_chat_member: { status: string } };
 };
 
+/** One query for returning users (the common case); the profile is refreshed only when it changed. */
 async function ensureUser(from: NonNullable<TgMessage["from"]>) {
-  await upsertTelegramUser(from);
-  return getUserByTelegramId(from.id);
+  const user = await getUserByTelegramId(from.id);
+  if (!user) {
+    await upsertTelegramUser(from);
+    return getUserByTelegramId(from.id);
+  }
+  return refreshTelegramProfile(user, from);
 }
 
 export async function handleUpdate(update: TgUpdate) {
@@ -454,7 +494,10 @@ async function handleCallback(cq: NonNullable<TgUpdate["callback_query"]>) {
         const def = BOT_TOOLS[a];
         const tool = TOOL_MAP[a];
         if (!def || !tool) return answer();
-        if (!hasFeature(user, tool.feature)) return answer(bt(user.locale, "needPlan", { plan: minPlanFor(tool.feature as Feature) }), true);
+        if (!hasFeature(user, tool.feature)) {
+          await answer();
+          return void (await send(chatId, bt(user.locale, "needPlan", { plan: minPlanFor(tool.feature as Feature) }), { reply_markup: upgradeKb(user.locale) }));
+        }
         await setState(user.id, { mode: "tool", toolId: a });
         await answer();
         return void (await send(chatId, bt(user.locale, "askTopic", { tool: escapeHtml(tool.name[L(user)]), example: escapeHtml(bt(user.locale, def.example)) }), {

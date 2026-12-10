@@ -20,7 +20,7 @@ Alohida sayt yo‘q. Ilova faqat Telegram ichida ochiladi. Brauzerda ochilsa, �
 | To‘lov | /plan: Telegram Stars ⭐ orqali. Oylik tarif har 30 kunda avtomatik yangilanadi, yillik tarif bir martalik to‘lov |
 | Jamoa | Taklif havolasi `t.me/<bot>?start=team_<kod>`. Bosilganda “Qo‘shilish” tugmasi chiqadi |
 | Til | /lang: o‘zbek, rus yoki ingliz. Birinchi kirishda Telegram tilidan aniqlanadi |
-| Admin | Statistika uchun /stats. Ommaviy xabar (broadcast) Mini App’dagi admin paneldan yuboriladi |
+| Admin | Statistika uchun /stats (oxirida tezlik qatori: baza javob vaqti, server hududi, AI modeli). Ommaviy xabar (broadcast) Mini App’dagi admin paneldan yuboriladi |
 
 ## Mini App nima qila oladi
 
@@ -94,6 +94,7 @@ GEMINI_API_KEY=<AI Studio bergan kalit>
 ```
 
 4. **Botni sinang:** loglarda `✓ Telegram bot @... → .../api/telegram/webhook` qatori chiqqach, botga **birinchi bo‘lib o‘zingiz** `/start` yozing. Shunda admin bo‘lasiz. Admin panel Mini App ichida: Profil → Admin panel.
+   Adminlar Business tarifini bepul va muddatsiz oladi, oylik AI limiti ularga qo‘llanmaydi. Shunday qilib egasi hamma narsani to‘liq sinab ko‘ra oladi.
 
 Bot faqat manzil yoki token o‘zgarganda qayta sozlanadi. Qo‘lda qayta sozlash kerak bo‘lsa: `npm run bot:setup`.
 
@@ -118,15 +119,29 @@ Telegram bot va Mini App’larda raqamli xizmatlar Telegram Stars (XTR) orqali s
 - `PAYMENT_PROVIDER=manual` rejimida so‘rovlar Admin → To‘lovlar bo‘limiga tushadi, admin ularni qo‘lda tasdiqlaydi.
 - **Payme yoki Click** kerak bo‘lsa (masalan, jismoniy xizmatlar uchun): `src/lib/billing.ts` dagi `PaymentProvider` interfeysini amalga oshiring. BotFather’dan provider token olinadi va valyuta `UZS` bo‘ladi. `successful_payment` ishlovchisi tayyor.
 
+## Tezlik
+
+Javob tezligi uchun qilingan ishlar:
+
+- **AI “o‘ylash” darajasi past.** Gemini 3.x Flash odatda `medium` darajada o‘ylaydi va birinchi so‘zdan oldin bir necha soniya ketadi. Kontent yozish uchun `low` yetarli, shuning uchun shu daraja yuboriladi (2.5 Flash’da o‘ylash o‘chiriladi). `AI_THINKING=minimal|low|medium|high|off` bilan o‘zgartirish mumkin. Model bu sozlamani qabul qilmasa, ilova o‘zi sozlamasiz qayta so‘raydi.
+- **Javob yozilayotganda ko‘rinadi.** Bot `sendMessageDraft` orqali avval “Thinking…” belgisini, keyin matnni yozilish jarayonida ko‘rsatadi; tayyor bo‘lgach oddiy xabar yuboriladi. Telegram buni qo‘llamasa, “yozmoqda…” holatiga o‘tadi. O‘chirish: `TELEGRAM_DRAFTS=off`. Mini App’da ham Markdown natijali vositalar matnni yozilish jarayonida ko‘rsatadi.
+- **Ilova sahifalari statik.** Barcha sahifalar (21 ta vosita sahifasi ham) build paytida tayyorlanadi va CDN’dan darhol ochiladi. Kirish so‘rovi profilni ham qaytaradi, `/api/me` ga alohida so‘rov kerak emas.
+- **Bazaga kamroq so‘rov.** Bot har xabarda foydalanuvchini bitta so‘rov bilan o‘qiydi va profilni faqat o‘zgarganda yozadi. Mustaqil tekshiruvlar (limit, suhbat, tarix) parallel bajariladi. Tariflar 60 soniya, sozlamalar 60 soniya xotirada saqlanadi.
+- **Tez cold start.** Server ishga tushganda bitta so‘rov bilan “hammasi joyida”mi tekshiriladi. Migratsiya, tariflar va bot sozlamasi faqat nimadir o‘zgarganda (yangi migratsiya, domen yoki token) qayta bajariladi.
+
+Neon Free bazasi 5 daqiqa ishlatilmasa uxlab qoladi va birinchi so‘rovda bir oz kechikish bo‘ladi. Buni faqat pullik tarif yoki doim ishlaydigan server (Railway/VPS) to‘liq yo‘qotadi.
+
 ## Test
 
-Avtomatik e2e testlar (102 ta tekshiruv) quyidagilarni qamraydi:
+Avtomatik e2e testlar (115 ta tekshiruv) quyidagilarni qamraydi:
 - Telegram initData imzosi (soxta, eskirgan yoki o‘zgartirilgan ma’lumot rad etiladi)
 - Bot buyruqlari va tugmalari, AI chat, ovozli xabar
 - Stars invoice, pre-checkout tekshiruvi, to‘lov, obuna yangilanishi va bekor qilish
 - Eslatmalarning Telegram’ga kelishi
 - Taklif havolasi orqali jamoaga qo‘shilish va rollar
 - Broadcast, bot bloklanganini kuzatish, texnik ishlar rejimi, limitlar
+
+Gemini tezlik sozlamalari `npx tsx --conditions=react-server tests/gemini-speed.ts` bilan (mock ishlab turganda) tekshiriladi.
 
 Vercel sharoiti alohida `tests/vercel-sim.mjs` bilan tekshiriladi: bo‘sh bazada ikki nusxa bir vaqtda ishga tushadi, migratsiya va bot sozlamasi bir marta bajariladi, qayta ishga tushganda bot qayta sozlanmaydi, eslatmalar va cron ishlaydi.
 

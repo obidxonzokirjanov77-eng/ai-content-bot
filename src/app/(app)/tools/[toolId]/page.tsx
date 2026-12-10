@@ -1,34 +1,11 @@
-"use client";
-import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
-import type { GenerationDTO } from "@/components/tools/OutputView";
-import { ToolRunner } from "@/components/tools/ToolRunner";
-import { EmptyState, Spinner } from "@/components/ui/Feedback";
-import { useI18n } from "@/i18n/client";
-import { api } from "@/lib/client";
-import { TOOL_MAP } from "@/lib/tools/meta";
+import { ToolPageClient } from "@/components/tools/ToolPage";
+import { TOOLS } from "@/lib/tools/meta";
 
-function ToolPageInner() {
-  const { t } = useI18n();
-  const { toolId } = useParams<{ toolId: string }>();
-  const g = useSearchParams().get("g");
-  const tool = TOOL_MAP[toolId];
-  const [initial, setInitial] = useState<GenerationDTO | null | undefined>(g ? undefined : null);
-  useEffect(() => {
-    if (!g) return;
-    api<{ item: GenerationDTO }>(`/api/generations/${g}`)
-      .then((r) => setInitial(r.item.toolId === toolId ? r.item : null))
-      .catch(() => setInitial(null));
-  }, [g, toolId]);
-  if (!tool) return <EmptyState title={t.errors.NOT_FOUND} />;
-  if (initial === undefined) return <div className="flex justify-center py-20"><Spinner size={22} className="text-uv-soft" /></div>;
-  return <ToolRunner key={toolId} tool={tool} initial={initial} />;
+// Every tool page is built ahead of time and served from the CDN, so it opens instantly.
+export function generateStaticParams() {
+  return TOOLS.map((t) => ({ toolId: t.id }));
 }
 
 export default function ToolPage() {
-  return (
-    <Suspense>
-      <ToolPageInner />
-    </Suspense>
-  );
+  return <ToolPageClient />;
 }

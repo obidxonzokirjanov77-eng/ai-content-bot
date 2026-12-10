@@ -142,8 +142,12 @@ function openai(model: string): AiProvider {
       stream,
     };
     // Newer official models expect max_completion_tokens and only the default temperature.
-    if (official) b.max_completion_tokens = p.maxTokens ?? 2048;
-    else {
+    if (official) {
+      b.max_completion_tokens = p.maxTokens ?? 2048;
+      // Reasoning models (gpt-5…) think at "medium" by default; AI_THINKING=minimal|low speeds them up.
+      const effort = (process.env.AI_THINKING ?? "").trim().toLowerCase();
+      if (["minimal", "low", "medium", "high"].includes(effort)) b.reasoning_effort = effort;
+    } else {
       b.max_tokens = p.maxTokens ?? 2048;
       b.temperature = p.temperature ?? 0.8;
     }
@@ -194,25 +198,68 @@ function openai(model: string): AiProvider {
 }
 
 /* ───────── Google Gemini ───────── */
+
+/**
+ * Thinking depth is the main latency knob on Gemini: 3.x Flash models think at "medium" by default,
+ * which adds many seconds before the first word. Content writing doesn't need deep reasoning, so we
+ * ask for "low" (the lowest level every 3.x+ Flash accepts). AI_THINKING=minimal|low|medium|high|off overrides.
+ */
+const THINKING_LEVELS = ["minimal", "low", "medium", "high"];
+const thinkingRejected = new Set<string>();
+
+function geminiThinking(model: string): Record<string, unknown> | null {
+  if (thinkingRejected.has(model)) return null;
+  const env = (process.env.AI_THINKING ?? "").trim().toLowerCase();
+  if (env === "off" || env === "default") return null;
+  const m = model.toLowerCase();
+  // Gemini 2.5 Flash / Flash-Lite: a zero budget turns thinking off.
+  if (/gemini-2\.5-flash/.test(m)) return env && env !== "minimal" ? null : { thinkingBudget: 0 };
+  if (!/gemini-([3-9]|\d{2})/.test(m)) return null;
+  return { thinkingLevel: THINKING_LEVELS.includes(env) ? env : "low" };
+}
+
+/** Gemini 3+ is tuned for the default temperature (1.0); lower values can make it loop. */
+const geminiKeepsDefaultTemperature = (model: string) => /gemini-([3-9]|\d{2})/i.test(model);
+
 function gemini(model: string): AiProvider {
   const headers = { "content-type": "application/json", "x-goog-api-key": config.ai.geminiKey };
-  const body = (p: AiParams) =>
-    JSON.stringify({
+  const body = (p: AiParams) => {
+    const thinking = geminiThinking(model);
+    const generationConfig: Record<string, unknown> = {
+      // Thinking tokens count against the output limit, so leave headroom for them.
+      maxOutputTokens: (p.maxTokens ?? 2048) + (thinking ? 1536 : 0),
+    };
+    if (!geminiKeepsDefaultTemperature(model)) generationConfig.temperature = p.temperature ?? 0.8;
+    if (thinking) generationConfig.thinkingConfig = thinking;
+    return JSON.stringify({
       systemInstruction: { parts: [{ text: p.system }] },
       contents: p.messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
-      generationConfig: { maxOutputTokens: p.maxTokens ?? 2048, temperature: p.temperature ?? 0.8 },
+      generationConfig,
     });
+  };
+  /** Sends the request; if this model rejects the thinking setting, remembers that and retries without it. */
+  const call = async (url: string, p: AiParams) => {
+    try {
+      return await request(url, { method: "POST", headers, body: body(p) });
+    } catch (e) {
+      if (e instanceof AiProviderError && e.status === 400 && /thinking/i.test(e.message) && !thinkingRejected.has(model)) {
+        thinkingRejected.add(model);
+        console.warn(`[ai] ${model} rejected thinkingConfig, retrying without it`);
+        return request(url, { method: "POST", headers, body: body(p) });
+      }
+      throw e;
+    }
+  };
   const textOf = (j: any) =>
-    (j.candidates?.[0]?.content?.parts ?? []).map((x: { text?: string }) => x.text ?? "").join("");
+    (j.candidates?.[0]?.content?.parts ?? [])
+      .filter((x: { thought?: boolean }) => !x.thought)
+      .map((x: { text?: string }) => x.text ?? "")
+      .join("");
   return {
     name: "gemini",
     model,
     async complete(p) {
-      const res = await request(`${config.ai.geminiBaseUrl}/models/${model}:generateContent`, {
-        method: "POST",
-        headers,
-        body: body(p),
-      });
+      const res = await call(`${config.ai.geminiBaseUrl}/models/${model}:generateContent`, p);
       const j = await res.json();
       return {
         text: textOf(j),
@@ -221,11 +268,7 @@ function gemini(model: string): AiProvider {
       };
     },
     async *stream(p) {
-      const res = await request(`${config.ai.geminiBaseUrl}/models/${model}:streamGenerateContent?alt=sse`, {
-        method: "POST",
-        headers,
-        body: body(p),
-      });
+      const res = await call(`${config.ai.geminiBaseUrl}/models/${model}:streamGenerateContent?alt=sse`, p);
       const usage: AiUsage = { inputTokens: 0, outputTokens: 0 };
       for await (const { data } of readSSE(res)) {
         if (!data) continue;

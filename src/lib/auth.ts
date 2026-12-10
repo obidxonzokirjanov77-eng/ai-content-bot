@@ -55,9 +55,7 @@ export const getCurrentUser = cache(async () => {
 
 /** Loads a user (with plan, expiry enforced) by Telegram id — used by the bot. */
 export async function getUserByTelegramId(telegramId: number) {
-  const row = await db.query.users.findFirst({ where: eq(schema.users.telegramId, telegramId), columns: { id: true } });
-  if (!row) return null;
-  const user = await loadUser(row.id);
+  const user = await db.query.users.findFirst({ where: eq(schema.users.telegramId, telegramId), with: { plan: true } });
   return user ? enforceExpiry(user) : null;
 }
 

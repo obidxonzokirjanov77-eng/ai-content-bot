@@ -1,18 +1,64 @@
 "use client";
-import { FileAudio, RefreshCw, Sparkles } from "lucide-react";
+import { FileAudio, Gauge, RefreshCw, Sparkles } from "lucide-react";
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { useAppUser } from "@/components/app/UserContext";
 import { LockedNotice, Spinner, useErrorText } from "@/components/ui/Feedback";
+import { Markdown } from "@/components/ui/Markdown";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
 import { useI18n } from "@/i18n/client";
-import { api, authHeaders } from "@/lib/client";
+import { api, authHeaders, ClientError } from "@/lib/client";
 import { haptic } from "@/lib/tg";
 import { minPlanFor, type Feature } from "@/lib/plans";
 import type { FieldDef, ToolDef } from "@/lib/tools/meta";
 import { OutputView, type GenerationDTO } from "./OutputView";
 
 type GenResponse = { generation: GenerationDTO; usage: { used: number; limit: number; remaining: number; resetsAt: string } };
+
+/**
+ * Markdown tools stream: the text appears while the AI writes it. The stream ends with
+ * "\u0000DONE:{generation, usage}" or "\u0000ERR:<CODE>". Errors before the AI starts come back as JSON.
+ */
+async function generateStreaming(body: Record<string, unknown>, onText: (text: string) => void): Promise<GenResponse> {
+  let res: Response;
+  try {
+    res = await fetch("/api/ai/generate", {
+      method: "POST",
+      headers: { ...authHeaders(), "content-type": "application/json" },
+      body: JSON.stringify({ ...body, stream: true }),
+      cache: "no-store",
+    });
+  } catch {
+    throw new ClientError("NETWORK", "Network error", 0);
+  }
+  if (!res.ok || (res.headers.get("content-type") ?? "").includes("application/json")) {
+    const j = await res.json().catch(() => null);
+    if (!res.ok) {
+      const err = j?.error ?? {};
+      throw new ClientError(err.code ?? "INTERNAL", err.message ?? `HTTP ${res.status}`, res.status, err);
+    }
+    return j as GenResponse;
+  }
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let acc = "";
+  let painted = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    acc += dec.decode(value, { stream: true });
+    if (!acc.includes("\u0000") && Date.now() - painted > 60) {
+      painted = Date.now();
+      onText(acc);
+    }
+  }
+  acc += dec.decode();
+  const doneAt = acc.indexOf("\u0000DONE:");
+  if (doneAt >= 0) return JSON.parse(acc.slice(doneAt + 6)) as GenResponse;
+  const errAt = acc.indexOf("\u0000ERR:");
+  throw new ClientError(errAt >= 0 ? acc.slice(errAt + 5).trim() || "AI_ERROR" : "AI_ERROR", "stream error", 502);
+}
 
 export function GeneratingTrack({ label }: { label: string }) {
   return (
@@ -148,6 +194,8 @@ export function ToolRunner({ tool, initial }: { tool: ToolDef; initial?: Generat
   const [lang, setLang] = useState(user.outputLanguage);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<GenerationDTO | null>(initial ?? null);
+  const [live, setLive] = useState("");
+  const [quotaHit, setQuotaHit] = useState(false);
   const resultRef = useRef<HTMLDivElement>(null);
 
   function handle(r: GenResponse) {
@@ -161,13 +209,26 @@ export function ToolRunner({ tool, initial }: { tool: ToolDef; initial?: Generat
   async function submit(e?: React.FormEvent) {
     e?.preventDefault();
     setBusy(true);
+    setLive("");
+    const body = { toolId: tool.id, inputs: values, language: lang };
     try {
-      handle(await api<GenResponse>("/api/ai/generate", { body: { toolId: tool.id, inputs: values, language: lang } }));
+      if (tool.output === "markdown") {
+        let first = true;
+        handle(
+          await generateStreaming(body, (text) => {
+            setLive(text);
+            if (first && window.innerWidth < 1024) resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            first = false;
+          }),
+        );
+      } else handle(await api<GenResponse>("/api/ai/generate", { body }));
     } catch (err) {
       haptic("error");
       toast("error", errorText(err));
+      if (err instanceof ClientError && err.code === "QUOTA_EXCEEDED") setQuotaHit(true);
     } finally {
       setBusy(false);
+      setLive("");
     }
   }
 
@@ -186,6 +247,13 @@ export function ToolRunner({ tool, initial }: { tool: ToolDef; initial?: Generat
         {locked && (
           <div className="mb-4">
             <LockedNotice plan={minPlanFor(tool.feature as Feature)} />
+          </div>
+        )}
+        {quotaHit && !locked && (
+          <div className="tile mb-4 flex items-center gap-3 border-uv/30 bg-uv/[0.06] p-4">
+            <Gauge size={18} className="shrink-0 text-uv-soft" />
+            <p className="flex-1 text-[14px]">{t.errors.QUOTA_EXCEEDED}</p>
+            <Link href="/billing" className="btn-primary btn-sm">{t.common.upgrade}</Link>
           </div>
         )}
         <form onSubmit={submit} className="panel space-y-4 !rounded-card p-5">
@@ -211,7 +279,11 @@ export function ToolRunner({ tool, initial }: { tool: ToolDef; initial?: Generat
       </div>
 
       <section ref={resultRef} className="panel min-h-[420px] scroll-mt-20 p-5 sm:p-7" aria-label={t.tool.result}>
-        {busy ? (
+        {busy && live ? (
+          <div aria-live="polite" aria-busy="true">
+            <Markdown text={live} />
+          </div>
+        ) : busy ? (
           <GeneratingTrack label={t.tool.generating} />
         ) : result ? (
           <div className="animate-rise">

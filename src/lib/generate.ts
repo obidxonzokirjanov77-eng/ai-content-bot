@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import { ApiError } from "./api";
 import { extractJson, type Lang } from "./ai/prompts";
-import { runAi } from "./ai/run";
+import { runAi, runAiLive } from "./ai/run";
 import { hasFeature, type CurrentUser } from "./auth";
 import { minPlanFor } from "./plans";
 import { TOOL_MAP, type ToolDef } from "./tools/meta";
@@ -60,7 +60,8 @@ function cleanSrt(text: string) {
   return text.replace(/^```(?:srt)?\s*/i, "").replace(/```\s*$/, "").trim() + "\n";
 }
 
-export async function generateWithTool(user: CurrentUser & {}, toolId: string, rawInputs: Record<string, unknown>, lang: Lang) {
+/** Plan, input and quota checks for a tool run. Throws the same errors the API returns. */
+export async function prepareTool(user: CurrentUser & {}, toolId: string, rawInputs: Record<string, unknown>) {
   const tool = TOOL_MAP[toolId];
   if (!tool) throw new ApiError(404, "NOT_FOUND", "Unknown tool");
   if (!hasFeature(user, tool.feature)) {
@@ -71,6 +72,25 @@ export async function generateWithTool(user: CurrentUser & {}, toolId: string, r
   }
   const inputs = validateInputs(tool, rawInputs);
   await assertQuota(user);
+  return { tool, inputs, output: tool.output };
+}
+
+export type PreparedTool = Awaited<ReturnType<typeof prepareTool>>;
+
+/**
+ * Runs an AI tool and stores the result. With `onText`, Markdown tools stream their text as it is written
+ * (the bot shows it as a live draft, the Mini App renders it progressively); JSON/SRT tools always wait for the end.
+ * Pass `prepared` when prepareTool already ran for this request.
+ */
+export async function generateWithTool(
+  user: CurrentUser & {},
+  toolId: string,
+  rawInputs: Record<string, unknown>,
+  lang: Lang,
+  onText?: (delta: string, full: string) => void,
+  prepared?: PreparedTool,
+) {
+  const { tool, inputs } = prepared ?? (await prepareTool(user, toolId, rawInputs));
 
   const built = buildToolPrompt(tool, inputs, { lang, niche: user.niche, brandVoice: user.brandVoice });
   const validate =
@@ -80,16 +100,14 @@ export async function generateWithTool(user: CurrentUser & {}, toolId: string, r
         ? (text: string) => (text.includes("-->") ? null : "no SRT cues")
         : undefined;
 
-  const r = await runAi(
-    { userId: user.id, kind: "generate", toolId: tool.id },
-    {
-      system: built.system,
-      messages: [{ role: "user", content: built.user }],
-      maxTokens: built.maxTokens ?? 2500,
-      temperature: built.temperature,
-    },
-    validate,
-  );
+  const ctx = { userId: user.id, kind: "generate", toolId: tool.id };
+  const params = {
+    system: built.system,
+    messages: [{ role: "user" as const, content: built.user }],
+    maxTokens: built.maxTokens ?? 2500,
+    temperature: built.temperature,
+  };
+  const r = onText && tool.output === "markdown" ? await runAiLive(ctx, params, onText, validate) : await runAi(ctx, params, validate);
 
   let output = r.text.trim();
   if (tool.output === "plan") output = JSON.stringify(PlanSchema.parse(extractJson(r.text)));

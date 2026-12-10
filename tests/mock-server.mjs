@@ -122,6 +122,8 @@ http
       }
       entry.tg = { method, params };
       if (params?.chat_id === 999) return json(res, 403, { ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" });
+      // chat 998: a Bot API server without live drafts.
+      if (params?.chat_id === 998 && method === "sendMessageDraft") return json(res, 404, { ok: false, error_code: 404, description: "Not Found: method not found" });
       if (method === "sendMessage" && typeof params?.text === "string" && params.parse_mode === "HTML" && /<(?!\/?(b|i|code|pre|a|blockquote)\b)[a-z]/i.test(params.text)) {
         return json(res, 400, { ok: false, error_code: 400, description: "Bad Request: can't parse entities" });
       }
@@ -151,7 +153,8 @@ http
       }
       const evs = chunk(text).map((c) => `data: ${JSON.stringify({ choices: [{ delta: { content: c } }] })}\n\n`);
       evs.push(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 60 } })}\n\n`, "data: [DONE]\n\n");
-      return sse(res, evs);
+      // "SLOW_STREAM" in the prompt: a slow model, so tests can watch the answer appear piece by piece.
+      return sse(res, evs, last.includes("SLOW_STREAM") ? 150 : 15);
     }
     if (url.pathname === "/v1/audio/transcriptions") {
       if (req.headers.authorization !== "Bearer test-key") return json(res, 401, { error: { message: "bad key" } });
@@ -181,6 +184,10 @@ http
     const gm = url.pathname.match(/^\/gemini\/models\/([^:]+):(generateContent|streamGenerateContent)$/);
     if (gm) {
       if (req.headers["x-goog-api-key"] !== "test-gemini") return json(res, 403, { error: { message: "bad key" } });
+      // A model that doesn't accept the thinking setting (the app must retry without it).
+      if (gm[1].includes("nothink") && parsed.generationConfig?.thinkingConfig) {
+        return json(res, 400, { error: { code: 400, message: "Thinking level is not supported for this model.", status: "INVALID_ARGUMENT" } });
+      }
       const last = parsed.contents.at(-1)?.parts?.[0]?.text ?? "";
       const text = reply(last, parsed.systemInstruction?.parts?.[0]?.text ?? "");
       if (text === null) return json(res, 500, { error: { message: "mock failure" } });

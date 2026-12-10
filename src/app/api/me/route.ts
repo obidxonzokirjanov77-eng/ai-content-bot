@@ -2,34 +2,11 @@ import { count, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { ApiError, ok, parseBody, requireUser, route } from "@/lib/api";
-import { getUserTeam } from "@/lib/auth";
-import { getUsageSummary } from "@/lib/usage";
+import { buildMe } from "@/lib/me";
 
 export const GET = route(async () => {
   const user = await requireUser();
-  const [usage, team] = await Promise.all([getUsageSummary(user), getUserTeam(user.id)]);
-  return ok({
-    user: {
-      id: user.id,
-      telegramId: user.telegramId,
-      name: user.name,
-      username: user.username,
-      photoUrl: user.photoUrl,
-      role: user.role,
-      locale: user.locale,
-      outputLanguage: user.outputLanguage,
-      niche: user.niche,
-      bio: user.bio,
-      brandVoice: user.brandVoice,
-      botReminders: user.botReminders,
-      createdAt: user.createdAt,
-      plan: { code: user.plan.code, name: user.plan.name, features: user.plan.features },
-      planExpiresAt: user.planExpiresAt,
-      teamId: team?.team.id ?? null,
-      teamRole: team?.role ?? null,
-    },
-    usage,
-  });
+  return ok(await buildMe(user));
 });
 
 const Patch = z.object({

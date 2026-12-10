@@ -76,6 +76,44 @@ export async function runAi(
 }
 
 /**
+ * Same contract as runAi (logging, validation, errors), but consumes the provider's stream and
+ * reports text as it arrives, so callers can show the answer while it is still being written.
+ */
+export async function runAiLive(
+  ctx: LogCtx,
+  params: AiParams,
+  onText: (delta: string, full: string) => void,
+  validate?: (text: string) => string | null,
+): Promise<AiResult> {
+  const provider = await resolveProvider();
+  const t0 = Date.now();
+  try {
+    let text = "";
+    let usage = { inputTokens: 0, outputTokens: 0 };
+    const gen = provider.stream(params);
+    while (true) {
+      const { value, done } = await gen.next();
+      if (done) {
+        usage = value ?? usage;
+        break;
+      }
+      text += value;
+      try {
+        onText(value, text);
+      } catch {}
+    }
+    if (!text.trim()) throw new AiProviderError("provider", "Empty response from AI provider");
+    const problem = validate?.(text);
+    if (problem) throw new AiProviderError("provider", `Invalid AI output: ${problem}`);
+    await log(ctx, provider, { ...usage, latencyMs: Date.now() - t0 });
+    return { text, ...usage };
+  } catch (e) {
+    await log(ctx, provider, { latencyMs: Date.now() - t0, error: (e as Error).message });
+    throw toApiError(e);
+  }
+}
+
+/**
  * Streaming AI call. Returns a ReadableStream of UTF-8 text.
  * On mid-stream failure a sentinel "\u0000ERR:<CODE>" is appended so the client can show an error.
  */

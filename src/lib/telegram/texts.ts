@@ -50,6 +50,7 @@ const T = {
   cancelled: { uz: "Bekor qilindi.", ru: "Отменено.", en: "Canceled." },
   saved: { uz: "⭐ G‘oyalarga saqlandi", ru: "⭐ Сохранено в идеи", en: "⭐ Saved to ideas" },
   needPlan: { uz: "🔒 Bu imkoniyat {plan} tarifida mavjud. /plan", ru: "🔒 Доступно на тарифе {plan}. /plan", en: "🔒 Available on the {plan} plan. /plan" },
+  btnUpgrade: { uz: "💎 Tarifni oshirish", ru: "💎 Повысить тариф", en: "💎 Upgrade plan" },
   quota: {
     uz: "Bu oy uchun AI so‘rovlar limiti tugadi ({used}/{limit}). Tarifni oshirish: /plan",
     ru: "Лимит AI-запросов на этот месяц исчерпан ({used}/{limit}). Повысить тариф: /plan",

@@ -2,6 +2,7 @@ import { count, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { ApiError, ok, parseBody, requireAdmin, route } from "@/lib/api";
+import { ownerPlan } from "@/lib/planRows";
 
 const Body = z.object({
   role: z.enum(["USER", "ADMIN"]).optional(),
@@ -28,6 +29,14 @@ export const PATCH = route<{ id: string }>(async (req, { params }) => {
   }
   const patch: Partial<typeof schema.users.$inferInsert> = {};
   if (body.role) patch.role = body.role;
+  if (body.role === "ADMIN" && target.role !== "ADMIN" && !body.planCode) {
+    // New admins get the top plan for free, like the owner.
+    const owner = await ownerPlan();
+    if (owner) {
+      patch.planId = owner.id;
+      patch.planExpiresAt = null;
+    }
+  }
   if (body.status) {
     patch.status = body.status;
     if (body.status === "BLOCKED") patch.sessionVersion = target.sessionVersion + 1; // force sign-out

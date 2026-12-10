@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import { ApiError, ok, parseBody, requireAdmin, route } from "@/lib/api";
 import { FEATURES } from "@/lib/plans";
+import { forgetPlans } from "@/lib/planRows";
 
 const Body = z.object({
   name: z.string().trim().min(1).max(60).optional(),
@@ -25,5 +26,6 @@ export const PATCH = route<{ id: string }>(async (req, { params }) => {
   if (!plan) throw new ApiError(404, "NOT_FOUND");
   if (plan.code === "FREE" && body.isActive === false) throw new ApiError(409, "CONFLICT", "Free plan cannot be disabled");
   const [item] = await db.update(schema.plans).set(body).where(eq(schema.plans.id, plan.id)).returning();
+  forgetPlans();
   return ok({ item });
 });

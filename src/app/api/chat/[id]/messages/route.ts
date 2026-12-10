@@ -13,23 +13,24 @@ const Body = z.object({ content: z.string().trim().min(1).max(8000) });
 export const POST = route<{ id: string }>(async (req, { params }) => {
   rateLimit(req, "chat", 20, 60 * 1000);
   const user = await requireUser();
-  const conv = await db.query.conversations.findFirst({
-    where: and(eq(schema.conversations.id, params.id), eq(schema.conversations.userId, user.id)),
-  });
-  if (!conv) throw new ApiError(404, "NOT_FOUND");
   const { content } = await parseBody(req, Body);
-  await assertQuota(user);
-  await resolveProvider(); // fail fast (503) before storing anything if AI isn't configured
-
-  // Last 20 messages as context (oldest first).
-  const history = (
-    await db
+  // Independent checks run together: conversation, quota, AI configured (fails fast with 503), history.
+  const [conv, , , recent] = await Promise.all([
+    db.query.conversations.findFirst({
+      where: and(eq(schema.conversations.id, params.id), eq(schema.conversations.userId, user.id)),
+    }),
+    assertQuota(user),
+    resolveProvider(),
+    // Last 20 messages as context.
+    db
       .select({ role: schema.messages.role, content: schema.messages.content })
       .from(schema.messages)
-      .where(eq(schema.messages.conversationId, conv.id))
+      .where(eq(schema.messages.conversationId, params.id))
       .orderBy(desc(schema.messages.createdAt))
-      .limit(20)
-  ).reverse();
+      .limit(20),
+  ]);
+  if (!conv) throw new ApiError(404, "NOT_FOUND");
+  const history = recent.reverse(); // oldest first
 
   const isFirst = history.length === 0;
   await db.insert(schema.messages).values({ conversationId: conv.id, role: "user", content });

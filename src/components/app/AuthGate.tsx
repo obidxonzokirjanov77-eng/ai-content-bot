@@ -22,9 +22,9 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [state, setState] = useState<State>({ kind: "loading" });
 
-  async function finish(token: string, startParam?: string | null) {
+  async function finish(token: string, startParam?: string | null, preloaded?: MeResponse | null) {
     setToken(token);
-    const me = await api<MeResponse>("/api/me");
+    const me = preloaded ?? (await api<MeResponse>("/api/me"));
     setLocale(me.user.locale);
     setState({ kind: "ready", me });
     if (startParam?.startsWith("team_")) router.replace(`/team?join=${encodeURIComponent(startParam.slice(5))}`);
@@ -40,8 +40,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         const lc = wa.initDataUnsafe.user?.language_code;
         if (lc) setLocale(lc.slice(0, 2));
         try {
-          const r = await api<{ token: string; startParam: string | null }>("/api/auth/telegram", { body: { initData: wa.initData } });
-          if (!cancelled) await finish(r.token, r.startParam);
+          const r = await api<{ token: string; startParam: string | null; me?: MeResponse | null }>("/api/auth/telegram", { body: { initData: wa.initData } });
+          if (!cancelled) await finish(r.token, r.startParam, r.me);
         } catch {
           if (!cancelled) setState({ kind: "error" });
         }

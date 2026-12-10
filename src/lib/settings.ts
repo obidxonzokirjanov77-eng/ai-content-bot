@@ -20,7 +20,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
 };
 
 let cached: { at: number; value: PlatformSettings } | null = null;
-const TTL = 15_000;
+const TTL = 60_000; // admin changes clear it on the instance that saved them
 
 export async function getSettings(): Promise<PlatformSettings> {
   if (cached && Date.now() - cached.at < TTL) return cached.value;

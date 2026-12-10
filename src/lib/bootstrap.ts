@@ -1,8 +1,8 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { eq } from "drizzle-orm";
+import { and, desc, eq, isNotNull, ne, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
@@ -13,6 +13,10 @@ import { rememberBotUsername } from "./telegram/api";
 import { setupTelegramBot } from "./telegram/setup";
 
 const BOT_SETUP_KEY = "_botSetup";
+/** Marks a finished bootstrap, so later cold starts skip it with a single query. */
+const BOOT_KEY = "_boot";
+// Bump to force one full bootstrap on the next deploy.
+const BOOT_VERSION = 3;
 // Bump when setupTelegramBot changes (commands, descriptions…) so every deploy re-registers once.
 const BOT_SETUP_VERSION = 2;
 const MIGRATION_LOCK = 72_727_001;
@@ -23,6 +27,69 @@ const MIGRATION_LOCK = 72_727_001;
  * Each step can be disabled: AUTO_MIGRATE=false, AUTO_BOT_SETUP=false.
  */
 export async function bootstrap() {
+  // Fast path (every warm deploy): nothing changed since the last full run → one query, no lock, no DDL.
+  const fingerprint = bootFingerprint();
+  const mark = await readBootMark();
+  if (mark?.fingerprint === fingerprint) {
+    rememberBotUsername(mark.username);
+    return;
+  }
+  const done = await fullBootstrap();
+  if (done.botReady) {
+    if (!mark?.ownerPlanGiven) await giveAdminsOwnerPlan();
+    await writeBootMark({ fingerprint, username: done.username, ownerPlanGiven: true, at: new Date().toISOString() });
+  }
+}
+
+type BootMark = { fingerprint?: string; username?: string; ownerPlanGiven?: boolean; at?: string };
+
+async function readBootMark(): Promise<BootMark | null> {
+  try {
+    const [row] = await db.select().from(schema.platformSettings).where(eq(schema.platformSettings.key, BOOT_KEY));
+    return (row?.value as BootMark) ?? null;
+  } catch {
+    return null; // fresh database: the table doesn't exist yet
+  }
+}
+
+async function writeBootMark(value: BootMark) {
+  await db
+    .insert(schema.platformSettings)
+    .values({ key: BOOT_KEY, value })
+    .onConflictDoUpdate({ target: schema.platformSettings.key, set: { value } })
+    .catch((e) => console.warn("! could not save bootstrap mark:", (e as Error).message));
+}
+
+/** Everything a full bootstrap depends on: migrations, plan codes, bot address and token, switches. */
+function bootFingerprint() {
+  let journal = "";
+  try {
+    journal = readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8");
+  } catch {}
+  const t = config.telegram;
+  return createHash("sha256")
+    .update(
+      [BOOT_VERSION, journal, DEFAULT_PLANS.map((p) => p.code).join(","), config.appUrl, t.botToken, t.webhookSecret, process.env.AUTO_MIGRATE, process.env.AUTO_BOT_SETUP].join("|"),
+    )
+    .digest("hex");
+}
+
+/** Once: admins (the owner) get the top plan for free, with no end date. */
+async function giveAdminsOwnerPlan() {
+  const owner =
+    (await db.query.plans.findFirst({ where: eq(schema.plans.code, "BUSINESS") })) ??
+    (await db.query.plans.findFirst({ orderBy: desc(schema.plans.sortOrder) }));
+  if (!owner) return;
+  const upgraded = await db
+    .update(schema.users)
+    .set({ planId: owner.id, planExpiresAt: null })
+    .where(and(eq(schema.users.role, "ADMIN"), or(ne(schema.users.planId, owner.id), isNotNull(schema.users.planExpiresAt))))
+    .returning({ id: schema.users.id });
+  if (upgraded.length) console.log(`✓ ${upgraded.length} admin(s) moved to the ${owner.name} plan for free`);
+}
+
+async function fullBootstrap(): Promise<{ botReady: boolean; username?: string }> {
+  let result: { botReady: boolean; username?: string } = { botReady: true };
   const lock = await openLockClient();
   try {
     // One instance at a time: several cold starts at once must not apply the same migration
@@ -39,7 +106,7 @@ export async function bootstrap() {
 
     const t = config.telegram;
     if (process.env.AUTO_BOT_SETUP !== "false" && t.botToken && config.appUrl.startsWith("https://")) {
-      await setupBotOnce();
+      result = await setupBotOnce();
     } else if (!t.botToken) {
       console.warn("! TELEGRAM_BOT_TOKEN is not set — the bot is not connected");
     } else if (!config.appUrl.startsWith("https://")) {
@@ -51,6 +118,7 @@ export async function bootstrap() {
       await lock.end().catch(() => {});
     }
   }
+  return result;
 }
 
 /**
@@ -90,7 +158,7 @@ async function runMigrations(client: Client) {
 }
 
 /** Registers the bot only when the address, token or setup version changed since the last run. */
-async function setupBotOnce() {
+async function setupBotOnce(): Promise<{ botReady: boolean; username?: string }> {
   const t = config.telegram;
   const fingerprint = createHash("sha256")
     .update(`${BOT_SETUP_VERSION}|${config.appUrl}|${t.botToken}|${t.webhookSecret}`)
@@ -99,7 +167,7 @@ async function setupBotOnce() {
   const saved = row?.value as { fingerprint?: string; username?: string } | undefined;
   if (saved?.fingerprint === fingerprint && saved.username) {
     rememberBotUsername(saved.username);
-    return;
+    return { botReady: true, username: saved.username };
   }
   const r = await setupTelegramBot({ token: t.botToken, apiBase: t.apiBase, appUrl: config.appUrl, secret: t.webhookSecret });
   rememberBotUsername(r.username);
@@ -109,5 +177,7 @@ async function setupBotOnce() {
       .insert(schema.platformSettings)
       .values({ key: BOT_SETUP_KEY, value })
       .onConflictDoUpdate({ target: schema.platformSettings.key, set: { value } });
+    return { botReady: true, username: r.username };
   }
+  return { botReady: false }; // retried on the next cold start
 }

@@ -36,7 +36,9 @@ export async function getUsageSummary(user: { id: string; plan: { monthlyRequest
   return { used, limit, remaining: Math.max(0, limit - used), resetsAt: nextMonthStart().toISOString() };
 }
 
-export async function assertQuota(user: { id: string; plan: { monthlyRequests: number; code: string } }) {
+export async function assertQuota(user: { id: string; role?: string; plan: { monthlyRequests: number; code: string } }) {
+  // Admins (the owner) test without limits.
+  if (user.role === "ADMIN") return;
   const { used, limit, resetsAt } = await getUsageSummary(user);
   if (used >= limit) {
     throw new ApiError(402, "QUOTA_EXCEEDED", "Monthly AI request limit reached", { used, limit, resetsAt });

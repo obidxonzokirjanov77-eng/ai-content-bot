@@ -156,6 +156,9 @@ async function main() {
     check("locale detected from Telegram language (ru)", meB.json?.user?.locale === "ru");
     const meAdmin = await admin.get("/api/me");
     check("ADMIN_TELEGRAM_IDS user becomes admin", meAdmin.json?.user?.role === "ADMIN");
+    check("admin (owner) gets Business for free, with no end date", meAdmin.json?.user?.plan?.code === "BUSINESS" && meAdmin.json.user.planExpiresAt === null, meAdmin.json?.user);
+    const withMe = await a.login();
+    check("sign-in returns the profile too (no extra /api/me round trip)", withMe.json?.me?.user?.telegramId === a.id && typeof withMe.json.me.usage?.limit === "number", withMe.json?.me);
     const anon = await req("/api/me");
     check("no token → 401", anon.status === 401);
     const forged = await req("/api/me", { token: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.bad" });
@@ -208,8 +211,8 @@ async function main() {
     await msg(a, "Toshkentdagi qahvaxona");
     const result = await waitCall((c) => toChat(a)(c) && String(c.params.text).includes("Mock javob"), 10000);
     check("topic → AI result in chat (HTML) with Again/Save/Open buttons", !!result && JSON.stringify(result.params.reply_markup).includes("again:") && JSON.stringify(result.params.reply_markup).includes("/tools/reels-ideas?g="), result);
-    const typing = (await tgCalls()).some((c) => c.method === "sendChatAction" && c.params.action === "typing");
-    check("shows “typing…” while generating", typing);
+    const draft = (await tgCalls()).find((c) => c.method === "sendMessageDraft" && c.params.chat_id === a.id);
+    check("shows a live draft (“Thinking…”) while generating", !!draft && draft.params.draft_id > 0 && draft.params.text === "", draft);
     const gens = await a.get("/api/generations");
     check("bot generation saved to history", gens.json?.total === 2, gens.json?.total);
     const botGenId = gens.json.items[0].id;
@@ -248,6 +251,50 @@ async function main() {
     await hook({ message: { message_id: 9, from: from(a), chat: { id: -100123, type: "group" }, text: "hello" } });
     await sleep(600);
     check("group chats are ignored", (await tgCalls()).length === 0);
+  }
+
+  console.log("\n▸ Speed: live answers while the AI writes");
+  {
+    await resetMock();
+    await msg(a, "SLOW_STREAM: kofe haqida qisqa maslahat");
+    const final = await waitCall((c) => toChat(a)(c) && String(c.params.text).includes("Mock javob (chat)"), 15000);
+    const calls = await tgCalls();
+    const drafts = calls.filter((c) => c.method === "sendMessageDraft" && c.params.chat_id === a.id);
+    const ids = new Set(drafts.map((d) => d.params.draft_id));
+    const withText = drafts.filter((d) => String(d.params.text).length > 0);
+    check("bot chat: “Thinking…” placeholder first, then the text grows in one draft", drafts[0]?.params?.text === "" && withText.length >= 1 && ids.size === 1, drafts.map((d) => String(d.params.text).length));
+    check("bot chat: partial drafts are valid Telegram HTML", withText.every((d) => d.params.parse_mode === "HTML" && !/<(?!\/?(b|i|code|pre|a|blockquote)\b)[a-z]/i.test(d.params.text)), withText.map((d) => d.params.text));
+    const lastDraftAt = calls.lastIndexOf(drafts[drafts.length - 1]);
+    const finalAt = calls.findIndex((c) => toChat(a)(c) && String(c.params.text).includes("Mock javob (chat)"));
+    check("bot chat: final message is sent after the drafts", !!final && finalAt > lastDraftAt, { finalAt, lastDraftAt });
+    check("bot chat: no “typing…” fights the draft", !calls.some((c) => c.method === "sendChatAction" && c.params.chat_id === a.id));
+
+    const before = (await a.get("/api/generations")).json?.total ?? 0;
+    const res = await fetch(`${BASE}/api/ai/generate`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${a.token}`, "x-forwarded-for": RUN_IP },
+      body: JSON.stringify({ toolId: "hooks", inputs: { topic: "SLOW_STREAM qahva" }, language: "uz", stream: true }),
+    });
+    const reader = res.body!.getReader();
+    const dec = new TextDecoder();
+    let acc = "";
+    let firstTextAt = 0;
+    const t0 = Date.now();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      acc += dec.decode(value, { stream: true });
+      if (!firstTextAt && acc.length > 0 && !acc.startsWith("\u0000")) firstTextAt = Date.now() - t0;
+    }
+    const totalMs = Date.now() - t0;
+    const doneAt = acc.indexOf("\u0000DONE:");
+    const done = doneAt >= 0 ? JSON.parse(acc.slice(doneAt + 6)) : null;
+    check("Mini App tool streams text before it finishes", res.headers.get("content-type")?.startsWith("text/plain") && acc.slice(0, Math.max(0, doneAt)).includes("Mock javob") && firstTextAt > 0 && firstTextAt < totalMs - 500, { firstTextAt, totalMs });
+    check("Mini App tool stream ends with the saved result and usage", done?.generation?.output?.includes("Mock javob") && typeof done.usage?.used === "number" && (await a.get("/api/generations")).json?.total === before + 1, done);
+    const lockedStream = await a.send("/api/ai/generate", { toolId: "editing-ideas", inputs: { topic: "x" }, stream: true });
+    check("Mini App tool stream: plan check still answers JSON 403", lockedStream.status === 403 && lockedStream.json?.error?.code === "FEATURE_LOCKED");
+    const planStream = await admin.send("/api/ai/generate", { toolId: "content-plan", inputs: { topic: "Qahva", period: "week", startDate: new Date().toISOString().slice(0, 10) }, stream: true });
+    check("Mini App: JSON tools (content plan) ignore stream and answer JSON as before", planStream.status === 200 && Array.isArray(JSON.parse(planStream.json?.generation?.output ?? "{}").items), planStream.json);
   }
 
   console.log("\n▸ Telegram Stars payments");
@@ -441,6 +488,11 @@ async function main() {
     await msg(b, "savol");
     const q = await waitCall(toChat(b));
     check("bot respects the monthly quota", q?.params?.text?.includes("limit") || q?.params?.text?.includes("Лимит"), q?.params?.text);
+    check("limit message offers an upgrade button", JSON.stringify(q?.params?.reply_markup ?? {}).includes('"callback_data":"plan"'), q?.params?.reply_markup);
+    await resetMock();
+    await msg(admin, "Admin limitsiz test qiladi");
+    const adminReply = await waitCall((c) => toChat(admin)(c) && String(c.params.text).includes("Mock javob"), 10000);
+    check("admin is not limited by the monthly quota", !!adminReply, adminReply?.params?.text);
     await admin.send(`/api/admin/plans/${freeId}`, { monthlyRequests: 20 }, "PATCH");
     const del1 = await b.send("/api/me", { confirm: "nope" }, "DELETE");
     const del2 = await b.send("/api/me", { confirm: "DELETE" }, "DELETE");
@@ -448,6 +500,17 @@ async function main() {
     check("account deletion needs DELETE confirmation; re-launch creates a fresh account", del1.status === 422 && del2.status === 200 && after.json?.created === true);
     const wh = await req("/api/cron/reminders");
     check("cron requires secret", wh.status === 401);
+  }
+
+  // Last: this switches live drafts off for the rest of the server's life.
+  console.log("\n▸ Without live drafts (older Bot API)");
+  {
+    const old = new TgUser({ id: 998, first_name: "Eski" });
+    await resetMock();
+    await msg(old, "Salom, maslahat ber");
+    const reply = await waitCall((c) => toChat(old)(c) && String(c.params.text).includes("Mock javob (chat)"), 10000);
+    const calls = await tgCalls();
+    check("drafts refused → falls back to “typing…” and still answers", !!reply && calls.some((c) => c.method === "sendChatAction" && c.params.chat_id === 998 && c.params.action === "typing"), calls.map((c) => c.method));
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
