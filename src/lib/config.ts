@@ -41,7 +41,8 @@ export const config = {
     geminiKey: process.env.GEMINI_API_KEY ?? "",
     geminiBaseUrl: (process.env.GEMINI_BASE_URL ?? "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, ""),
     transcribeModel: process.env.OPENAI_TRANSCRIBE_MODEL ?? "whisper-1",
-    timeoutMs: Number(process.env.AI_TIMEOUT_MS ?? (process.env.VERCEL ? 55_000 : 90_000)),
+    // Functions may run 300s (Fluid compute); leave room for a backup model after a slow one.
+    timeoutMs: Number(process.env.AI_TIMEOUT_MS ?? 150_000),
   },
   youtubeKey: process.env.YOUTUBE_API_KEY ?? "",
   youtubeBaseUrl: (process.env.YOUTUBE_BASE_URL ?? "https://www.googleapis.com/youtube/v3").replace(/\/$/, ""),

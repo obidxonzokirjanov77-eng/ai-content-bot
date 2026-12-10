@@ -188,6 +188,13 @@ http
       if (gm[1].includes("busy")) {
         return json(res, 503, { error: { code: 503, message: "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", status: "UNAVAILABLE" } });
       }
+      // A model that starts writing and then stalls (Gemini at busy hours), to hit the time limit mid-answer.
+      if (gm[1].includes("slow") && gm[2] === "streamGenerateContent") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "Boshlanishi yozildi. ".repeat(30) }] } }] })}\r\n\r\n`);
+        setTimeout(() => res.end(), 4000);
+        return;
+      }
       // A model that spends its whole budget thinking and writes no answer text.
       if (gm[1].includes("empty")) {
         const frame = { candidates: [{ content: { parts: [{ text: "planning…", thought: true }] }, finishReason: "MAX_TOKENS" }] };

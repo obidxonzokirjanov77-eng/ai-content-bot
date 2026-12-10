@@ -79,7 +79,7 @@ Eng kam sozlama: **2 ta kalit** va baza. Qolganlari avtomatik aniqlanadi:
 - Loyiha ichida Storage → Create Database → Neon (Free) → loyihaga ulang. `DATABASE_URL` o‘zi qo‘shiladi.
 - Settings → Environment Variables bo‘limiga `TELEGRAM_BOT_TOKEN` va `GEMINI_API_KEY` ni kiriting, keyin Deployments → Redeploy.
 - Eslatmalar: Vercel’da doimiy fon jarayoni yo‘q. Shuning uchun muddati kelgan eslatmalar kimdir botga yozganda yoki Mini App’ni ochganda, hamda kuniga bir marta cron orqali yuboriladi (09:00, Toshkent vaqti). Har daqiqada yuborish kerak bo‘lsa, `CRON_SECRET` qo‘shing va cron-job.org kabi bepul xizmatda `/api/cron/reminders` manziliga `Authorization: Bearer <CRON_SECRET>` bilan har 5 daqiqada so‘rov sozlang.
-- Cheklovlar: bitta so‘rov 60 soniyagacha davom etadi va hajmi 4,5 MB bilan cheklangan. Shuning uchun Mini App’da katta audio fayldan subtitr olish ishlamaydi.
+- Cheklovlar: bitta so‘rov 300 soniyagacha (Fluid compute) davom etadi va hajmi 4,5 MB bilan cheklangan. Shuning uchun Mini App’da katta audio fayldan subtitr olish ishlamaydi.
 
 **B) Railway (pullik, taxminan $5/oy)**
 - New Project → Deploy from GitHub repo. Railway `Dockerfile` ni o‘zi topadi.

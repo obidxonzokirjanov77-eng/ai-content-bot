@@ -6,6 +6,7 @@
 process.env.AI_PROVIDER = "gemini";
 process.env.GEMINI_API_KEY = "test-gemini";
 process.env.GEMINI_BASE_URL = "http://127.0.0.1:4010/gemini";
+process.env.AI_TIMEOUT_MS = "1500";
 const MOCK = "http://127.0.0.1:4010";
 
 let failed = 0;
@@ -29,7 +30,7 @@ async function main() {
   const gc = call?.body?.generationConfig ?? {};
   ok("3.8 Flash: thinking set to low (its default is medium)", gc.thinkingConfig?.thinkingLevel === "low", gc);
   ok("3.x: temperature left at the model default", !("temperature" in gc), gc);
-  ok("thinking headroom added to the output limit", gc.maxOutputTokens === 1000 + 4096, gc);
+  ok("thinking headroom added to the output limit", gc.maxOutputTokens === 1000 + 2048, gc);
   ok("answer text returned", r.text.includes("Mock javob"), r.text);
 
   await fetch(`${MOCK}/__reset`);
@@ -77,6 +78,16 @@ async function main() {
   let es = "";
   for await (const t of emptyStream.stream(params)) es += t;
   ok("…streaming too", es.length > 0 && emptyStream.model !== "gemini-empty-main", { model: emptyStream.model });
+
+  const { AiProviderError: ProviderErr } = await import("../src/lib/ai/providers");
+  let got = "";
+  let slowErr: unknown;
+  try {
+    for await (const t of getProvider("gemini-slow").stream(params)) got += t;
+  } catch (e) {
+    slowErr = e;
+  }
+  ok("time limit hit mid-answer → a timeout error (not 'unexpected'), text so far kept", got.length > 300 && slowErr instanceof ProviderErr && slowErr.kind === "timeout", { got: got.length, err: String(slowErr) });
 
   process.env.AI_FALLBACK_MODELS = "gemini-busy-2,gemini-3.5-flash-lite";
   await fetch(`${MOCK}/__reset`);

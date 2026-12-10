@@ -37,7 +37,13 @@ async function* readSSE(res: Response): AsyncGenerator<{ event?: string; data: s
   let buf = "";
   let event: string | undefined;
   while (true) {
-    const { done, value } = await reader.read();
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    try {
+      chunk = await reader.read();
+    } catch (e) {
+      throw bodyError(e);
+    }
+    const { done, value } = chunk;
     if (done) break;
     buf += decoder.decode(value, { stream: true });
     let idx: number;
@@ -50,6 +56,13 @@ async function* readSSE(res: Response): AsyncGenerator<{ event?: string; data: s
       } else if (line === "") event = undefined;
     }
   }
+}
+
+/** The time limit (or a dropped connection) can also hit while the answer is still streaming in. */
+function bodyError(e: unknown) {
+  const name = (e as Error)?.name;
+  if (name === "TimeoutError" || name === "AbortError") return new AiProviderError("timeout", "AI provider timed out while writing the answer");
+  return new AiProviderError("provider", `AI answer stream interrupted: ${(e as Error)?.message ?? e}`);
 }
 
 async function request(url: string, init: RequestInit): Promise<Response> {
@@ -236,7 +249,7 @@ function gemini(model: string): AiProvider {
     const thinking = geminiThinking(model);
     const generationConfig: Record<string, unknown> = {
       // Thinking tokens count against the output limit, so leave headroom for them.
-      maxOutputTokens: (p.maxTokens ?? 2048) + (thinking ? 4096 : 0),
+      maxOutputTokens: (p.maxTokens ?? 2048) + (thinking ? 2048 : 0),
     };
     if (!geminiKeepsDefaultTemperature(model)) generationConfig.temperature = p.temperature ?? 0.8;
     if (thinking) generationConfig.thinkingConfig = thinking;
@@ -269,7 +282,9 @@ function gemini(model: string): AiProvider {
     model,
     async complete(p) {
       const res = await call(`${config.ai.geminiBaseUrl}/models/${model}:generateContent`, p);
-      const j = await res.json();
+      const j = await res.json().catch((e) => {
+        throw bodyError(e);
+      });
       const text = textOf(j);
       if (!text.trim()) throw emptyAnswer(model, j.candidates?.[0]?.finishReason, j.promptFeedback?.blockReason);
       return {

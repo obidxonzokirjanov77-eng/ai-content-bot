@@ -5,7 +5,7 @@ import { config } from "@/lib/config";
 import { maybeProcessReminders } from "@/lib/notify";
 import { handleUpdate, type TgUpdate } from "@/lib/telegram/bot";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 let lastCleanup = 0;
 

@@ -198,7 +198,7 @@ export async function transcribeToSrt(ctx: LogCtx, file: File, language?: string
       method: "POST",
       headers: { authorization: `Bearer ${config.ai.openaiKey}` },
       body: form,
-      signal: AbortSignal.timeout(process.env.VERCEL ? 55_000 : 180_000),
+      signal: AbortSignal.timeout(240_000),
     });
     if (!res.ok) {
       const detail = (await res.text()).slice(0, 300);

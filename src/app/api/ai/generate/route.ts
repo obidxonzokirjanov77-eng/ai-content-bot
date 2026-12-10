@@ -12,7 +12,7 @@ const Body = z.object({
   stream: z.boolean().optional(),
 });
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 export const POST = route(async (req) => {
   rateLimit(req, "generate", 30, 60 * 1000);

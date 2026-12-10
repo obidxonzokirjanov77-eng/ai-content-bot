@@ -4,7 +4,7 @@ import { getGoogleTrends, getYoutubeTrending } from "@/lib/trends";
 import { ideasFromTrends } from "@/lib/trendAi";
 import { getUsageSummary } from "@/lib/usage";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const Body = z.object({
   source: z.enum(["google", "youtube"]),

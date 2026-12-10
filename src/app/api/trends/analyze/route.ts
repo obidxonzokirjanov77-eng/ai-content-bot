@@ -4,7 +4,7 @@ import { getChannelReport } from "@/lib/trends";
 import { analyzeChannel } from "@/lib/trendAi";
 import { getUsageSummary } from "@/lib/usage";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const Body = z.object({
   q: z.string().trim().min(2).max(200),
