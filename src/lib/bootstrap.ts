@@ -28,27 +28,41 @@ const MIGRATION_LOCK = 72_727_001;
  */
 export async function bootstrap() {
   // Fast path (every warm deploy): nothing changed since the last full run → one query, no lock, no DDL.
-  const fingerprint = bootFingerprint();
+  const { fingerprint, parts } = bootFingerprint();
   const mark = await readBootMark();
   if (mark?.fingerprint === fingerprint) {
     rememberBotUsername(mark.username);
     return;
   }
+  if (mark) {
+    const changed = Object.keys(parts).filter((k) => mark.parts?.[k] !== parts[k]);
+    console.log(`bootstrap: full run, changed: ${changed.join(", ") || "unknown"}`);
+  }
   const done = await fullBootstrap();
   if (done.botReady) {
     if (!mark?.ownerPlanGiven) await giveAdminsOwnerPlan();
-    await writeBootMark({ fingerprint, username: done.username, ownerPlanGiven: true, at: new Date().toISOString() });
+    await writeBootMark({ fingerprint, parts, username: done.username, ownerPlanGiven: true, at: new Date().toISOString() });
   }
 }
 
-type BootMark = { fingerprint?: string; username?: string; ownerPlanGiven?: boolean; at?: string };
+type BootMark = { fingerprint?: string; parts?: Record<string, string>; username?: string; ownerPlanGiven?: boolean; at?: string };
 
 async function readBootMark(): Promise<BootMark | null> {
-  try {
-    const [row] = await db.select().from(schema.platformSettings).where(eq(schema.platformSettings.key, BOOT_KEY));
-    return (row?.value as BootMark) ?? null;
-  } catch {
-    return null; // fresh database: the table doesn't exist yet
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const [row] = await db.select().from(schema.platformSettings).where(eq(schema.platformSettings.key, BOOT_KEY));
+      return (row?.value as BootMark) ?? null;
+    } catch (e) {
+      // Drizzle wraps the driver error: the Postgres code is on `cause`.
+      const err = e as { code?: string; cause?: { code?: string; message?: string } };
+      const code = err.cause?.code ?? err.code;
+      // 42P01: fresh database, the table doesn't exist yet. Anything else may be the database waking up: retry.
+      if (code === "42P01" || attempt >= 3) {
+        console.log(`bootstrap: no mark (${code ?? "error"}): ${(err.cause?.message ?? (e as Error).message).slice(0, 160)}`);
+        return null;
+      }
+      await new Promise((r) => setTimeout(r, attempt * 400));
+    }
   }
 }
 
@@ -67,11 +81,19 @@ function bootFingerprint() {
     journal = readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8");
   } catch {}
   const t = config.telegram;
-  return createHash("sha256")
-    .update(
-      [BOOT_VERSION, journal, DEFAULT_PLANS.map((p) => p.code).join(","), config.appUrl, t.botToken, t.webhookSecret, process.env.AUTO_MIGRATE, process.env.AUTO_BOT_SETUP].join("|"),
-    )
-    .digest("hex");
+  const h = (v: unknown) => createHash("sha256").update(String(v ?? "")).digest("hex").slice(0, 12);
+  // Each part hashed separately so a full run can say what changed (secrets never appear in clear).
+  const parts: Record<string, string> = {
+    version: h(BOOT_VERSION),
+    migrations: h(journal),
+    plans: h(DEFAULT_PLANS.map((p) => p.code).join(",")),
+    appUrl: h(config.appUrl),
+    token: h(t.botToken),
+    webhookSecret: h(t.webhookSecret),
+    switches: h(`${process.env.AUTO_MIGRATE}|${process.env.AUTO_BOT_SETUP}`),
+  };
+  const fingerprint = createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+  return { fingerprint, parts };
 }
 
 /** Once: admins (the owner) get the top plan for free, with no end date. */

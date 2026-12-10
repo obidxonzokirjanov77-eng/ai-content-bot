@@ -184,6 +184,10 @@ http
     const gm = url.pathname.match(/^\/gemini\/models\/([^:]+):(generateContent|streamGenerateContent)$/);
     if (gm) {
       if (req.headers["x-goog-api-key"] !== "test-gemini") return json(res, 403, { error: { message: "bad key" } });
+      // An overloaded model, like Gemini at busy hours.
+      if (gm[1].includes("busy")) {
+        return json(res, 503, { error: { code: 503, message: "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", status: "UNAVAILABLE" } });
+      }
       // A model that doesn't accept the thinking setting (the app must retry without it).
       if (gm[1].includes("nothink") && parsed.generationConfig?.thinkingConfig) {
         return json(res, 400, { error: { code: 400, message: "Thinking level is not supported for this model.", status: "INVALID_ARGUMENT" } });

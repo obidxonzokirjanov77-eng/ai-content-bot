@@ -67,6 +67,8 @@ async function request(url: string, init: RequestInit): Promise<Response> {
       detail = (await res.text()).slice(0, 500);
     } catch {}
     if (res.status === 429) throw new AiProviderError("rate_limit", "AI provider rate limit", 429);
+    // 503 = the model is overloaded right now ("high demand"): busy, not broken.
+    if (res.status === 503) throw new AiProviderError("rate_limit", `AI provider overloaded (503): ${detail}`, 503);
     if (res.status === 401 || res.status === 403)
       throw new AiProviderError("not_configured", `AI provider rejected the API key (${res.status})`, res.status);
     throw new AiProviderError("provider", `AI provider error ${res.status}: ${detail}`, res.status);
@@ -290,23 +292,109 @@ function gemini(model: string): AiProvider {
   };
 }
 
+/* ───────── Backup models ───────── */
+
+/**
+ * When the main model is overloaded (Gemini answers 503 "high demand" at busy hours), rate-limited
+ * or gone, the same request goes to the next model. Free-tier limits are per model, so this also helps with 429.
+ * AI_FALLBACK_MODELS="model-a,model-b" overrides the list; "none" turns it off.
+ */
+const DEFAULT_FALLBACKS: Record<string, string[]> = {
+  gemini: ["gemini-3.6-flash", "gemini-3.5-flash-lite"],
+};
+
+export function fallbackModels(provider: string, primary: string): string[] {
+  const env = process.env.AI_FALLBACK_MODELS;
+  const list = env !== undefined ? env.split(",").map((x) => x.trim()).filter((x) => x && x !== "none") : (DEFAULT_FALLBACKS[provider] ?? []);
+  return [...new Set(list)].filter((m) => m !== primary);
+}
+
+/** Temporary or model-specific failures worth another model: busy, rate limit, 5xx, unknown model. */
+function worthAnotherModel(e: unknown) {
+  if (!(e instanceof AiProviderError)) return false;
+  if (e.kind === "rate_limit") return true;
+  return e.kind === "provider" && !!e.status && [404, 500, 502, 503, 504].includes(e.status);
+}
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function withFallbacks(name: string, make: (model: string) => AiProvider, primary: string, backups: string[]): AiProvider {
+  // The main model again after a short pause: "high demand" spikes are often over in a second.
+  const plan = [...backups.map((m) => ({ model: m, wait: 0 })), { model: primary, wait: 1200 }];
+  const self: AiProvider = {
+    name,
+    model: primary, // updated to the model that actually answered (used in the request log)
+    async complete(p) {
+      try {
+        return await make(primary).complete(p);
+      } catch (e) {
+        if (!worthAnotherModel(e)) throw e;
+        let last = e;
+        for (const step of plan) {
+          console.warn(`[ai] ${self.model} unavailable (${(last as AiProviderError).status ?? (last as AiProviderError).kind}), trying ${step.model}`);
+          if (step.wait) await pause(step.wait);
+          try {
+            const r = await make(step.model).complete(p);
+            self.model = step.model;
+            return r;
+          } catch (e2) {
+            if (!worthAnotherModel(e2)) throw e2;
+            self.model = step.model;
+            last = e2;
+          }
+        }
+        throw last;
+      }
+    },
+    async *stream(p) {
+      // A model can only be swapped before the first words arrive; errors after that end the answer.
+      const steps = [{ model: primary, wait: 0 }, ...plan];
+      let last: unknown;
+      for (const step of steps) {
+        if (step.model !== primary || step.wait) console.warn(`[ai] ${self.model} unavailable, trying ${step.model}`);
+        if (step.wait) await pause(step.wait);
+        const gen = make(step.model).stream(p);
+        let first: IteratorResult<string, AiUsage>;
+        try {
+          first = await gen.next();
+        } catch (e) {
+          if (!worthAnotherModel(e)) throw e;
+          self.model = step.model;
+          last = e;
+          continue;
+        }
+        self.model = step.model;
+        if (first.done) return first.value;
+        yield first.value;
+        return yield* gen;
+      }
+      throw last;
+    },
+  };
+  return self;
+}
+
 /** Returns the configured provider or throws a not_configured error (never exposes keys). */
 export function getProvider(modelOverride?: string | null): AiProvider {
   const model = resolveModel(modelOverride);
   const p = config.ai.provider;
+  const wrap = (make: (m: string) => AiProvider) => {
+    const backups = fallbackModels(p, model);
+    return backups.length ? withFallbacks(p, make, model, backups) : make(model);
+  };
   if (p === "anthropic") {
     if (!config.ai.anthropicKey) throw new AiProviderError("not_configured", "ANTHROPIC_API_KEY is not set");
-    return anthropic(model);
+    return wrap(anthropic);
   }
   if (p === "openai") {
     if (!config.ai.openaiKey) throw new AiProviderError("not_configured", "OPENAI_API_KEY is not set");
     if (!model) throw new AiProviderError("not_configured", "AI_MODEL is not set for the openai provider");
-    return openai(model);
+    return wrap(openai);
   }
   if (p === "gemini") {
     if (!config.ai.geminiKey) throw new AiProviderError("not_configured", "GEMINI_API_KEY is not set");
     if (!model) throw new AiProviderError("not_configured", "AI_MODEL is not set for the gemini provider");
-    return gemini(model);
+    return wrap(gemini);
   }
   throw new AiProviderError("not_configured", `Unknown AI_PROVIDER "${p}"`);
 }

@@ -58,6 +58,31 @@ async function main() {
   await getProvider("gemini-9-nothink").complete(params);
   ok("…and the setting is skipped from then on", (await lastGemini()).length === 1);
 
+  // Overloaded main model (503 "high demand"): the request goes to the backup model.
+  await fetch(`${MOCK}/__reset`);
+  const busy = getProvider("gemini-busy-main");
+  const br = await busy.complete(params);
+  const bc = await lastGemini();
+  ok("503 on the main model → answered by the backup model", br.text.includes("Mock javob") && bc.length === 2 && bc[1].path.includes("gemini-3.6-flash") && busy.model === "gemini-3.6-flash", bc.map((c: any) => c.path));
+  await fetch(`${MOCK}/__reset`);
+  const busyS = getProvider("gemini-busy-main");
+  let bs = "";
+  for await (const c of busyS.stream(params)) bs += c;
+  ok("…streaming too, and the log names the model that answered", bs.includes("Mock javob") && busyS.model === "gemini-3.6-flash", busyS.model);
+  process.env.AI_FALLBACK_MODELS = "gemini-busy-2,gemini-3.5-flash-lite";
+  await fetch(`${MOCK}/__reset`);
+  const chain = getProvider("gemini-busy-main");
+  await chain.complete(params);
+  ok("AI_FALLBACK_MODELS sets the backup list, tried in order", chain.model === "gemini-3.5-flash-lite" && (await lastGemini()).length === 3);
+  process.env.AI_FALLBACK_MODELS = "none";
+  await fetch(`${MOCK}/__reset`);
+  const { AiProviderError } = await import("../src/lib/ai/providers");
+  const err = await getProvider("gemini-busy-main").complete(params).catch((e) => e);
+  ok("AI_FALLBACK_MODELS=none: no backups, the error says “busy”", err instanceof AiProviderError && err.kind === "rate_limit" && err.status === 503 && (await lastGemini()).length === 1, err?.message);
+  delete process.env.AI_FALLBACK_MODELS;
+  const { toApiError } = await import("../src/lib/ai/run");
+  ok("busy is shown to users as AI_RATE_LIMIT (“busy, try in a minute”), not AI_ERROR", toApiError(err).code === "AI_RATE_LIMIT", toApiError(err).code);
+
   console.log(failed ? `\n${failed} failed` : "\nall passed");
   process.exit(failed ? 1 : 0);
 }
