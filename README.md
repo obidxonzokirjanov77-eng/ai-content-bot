@@ -120,13 +120,15 @@ Telegram bot va Mini App’larda raqamli xizmatlar Telegram Stars (XTR) orqali s
 
 ## Test
 
-Avtomatik e2e testlar (102 ta tekshiruv) quyidagilarni qamraydi. Vercel sharoiti alohida `tests/vercel-sim.mjs` bilan tekshiriladi: bo‘sh bazada ikki nusxa bir vaqtda ishga tushishi, qayta ishga tushganda bot qayta sozlanmasligi, eslatmalar va cron.
+Avtomatik e2e testlar (102 ta tekshiruv) quyidagilarni qamraydi:
 - Telegram initData imzosi (soxta, eskirgan yoki o‘zgartirilgan ma’lumot rad etiladi)
 - Bot buyruqlari va tugmalari, AI chat, ovozli xabar
 - Stars invoice, pre-checkout tekshiruvi, to‘lov, obuna yangilanishi va bekor qilish
 - Eslatmalarning Telegram’ga kelishi
 - Taklif havolasi orqali jamoaga qo‘shilish va rollar
 - Broadcast, bot bloklanganini kuzatish, texnik ishlar rejimi, limitlar
+
+Vercel sharoiti alohida `tests/vercel-sim.mjs` bilan tekshiriladi: bo‘sh bazada ikki nusxa bir vaqtda ishga tushadi, migratsiya va bot sozlamasi bir marta bajariladi, qayta ishga tushganda bot qayta sozlanmaydi, eslatmalar va cron ishlaydi.
 
 Testlar Telegram Bot API, AI provayderlar, YouTube va Google Trends formatlarini takrorlaydigan lokal mock bilan ishlaydi:
 
